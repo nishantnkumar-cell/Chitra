@@ -18,7 +18,7 @@ mod sha;
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
 use rayon::prelude::*;
@@ -565,8 +565,10 @@ pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<Dynamic
         }
         None => {
             set_device("processor".into());
-            tiled(src.as_raw(), w, h, s, tile, pad, model, |crop, pw, ph| {
-                net.run_cpu(crop, pw, ph)
+            pool().install(|| {
+                tiled(src.as_raw(), w, h, s, tile, pad, model, |crop, pw, ph| {
+                    net.run_cpu(crop, pw, ph)
+                })
             })
         }
     };
@@ -574,6 +576,41 @@ pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<Dynamic
     let rgb = ImageBuffer::<Rgb<f32>, _>::from_raw(ow as u32, oh as u32, out)
         .ok_or("internal size error")?;
     finish(image, DynamicImage::ImageRgb32F(rgb))
+}
+
+/// Most cores the processor path uses. More rarely helps: on chips with
+/// several core groups (chiplets), cores beyond one group mostly wait on
+/// memory.
+const MAX_THREADS: usize = 4;
+
+/// The processor path's own threads, at most `MAX_THREADS`, at low priority.
+/// Kept apart from the global pool so photo loading and thumbnails, which
+/// use that pool, never wait behind a long upscale, and below everything
+/// else so the rest of the computer stays responsive while it runs.
+fn pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = std::env::var("CHITRA_AI_THREADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(cores.min(MAX_THREADS));
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("chitra-ai-{i}"))
+            .start_handler(|_| lower_priority())
+            .build()
+            .expect("AI thread pool")
+    })
+}
+
+/// Run the calling thread at the lowest priority (Linux nice 19). Elsewhere
+/// the system's own scheduling is left as it is.
+fn lower_priority() {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 19);
+    }
 }
 
 fn set_device(d: String) {
@@ -669,9 +706,9 @@ fn tiled(
     let one = |t: &Tile| run(&crop(src, w, h, t), t.pw, t.ph);
     let (ow, oh) = (w * s, h * s);
     let mut out = vec![0f32; ow * oh * 3];
-    // A large model's tile needs about 300 MB while it runs, so only a few
-    // run at once.
-    let at_once = if model == Model::Fast { usize::MAX } else { 6 };
+    // A large model's tile needs about 300 MB while it runs, so only two run
+    // at once; each tile already uses every AI thread.
+    let at_once = if model == Model::Fast { usize::MAX } else { 2 };
     for chunk in list.chunks(at_once.min(list.len().max(1))) {
         let done: Vec<Vec<f32>> = chunk.par_iter().map(one).collect();
         for (t, big) in chunk.iter().zip(done) {
