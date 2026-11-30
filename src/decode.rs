@@ -203,6 +203,11 @@ fn decode_with_image(
     let image = if frames.len() > 1 {
         DynamicImage::ImageRgba8(frames[0].image.clone())
     } else {
+        // `from_decoder` allocates the whole image without checking the
+        // limits (a 34-byte BMP header can ask for 4 GB), so check here.
+        if decoder.total_bytes() > MAX_ALLOC {
+            return Err(DecodeError::Invalid("image too large".into()));
+        }
         let mut image = DynamicImage::from_decoder(decoder)?;
         image.apply_orientation(orientation);
         image
@@ -741,6 +746,18 @@ mod budget_tests {
             }
         }
         buf
+    }
+
+    #[test]
+    fn a_bmp_declaring_a_huge_image_is_refused_without_allocating_it() {
+        // Found by the fuzzer: this 34-byte file made the decoder ask for 4 GB.
+        let data = [
+            0x42, 0x4d, 0x4d, 0x26, 0x4d, 0xf4, 0x01, 0x00, 0x00, 0x3d, 0x32, 0x53, 0x00, 0x00,
+            0x0c, 0x00, 0x00, 0x00, 0x00, 0x53, 0x00, 0xf4, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x4c,
+        ];
+        let r = decode_bytes(&data, Format::Bmp, DecodeOptions::default());
+        assert!(matches!(r, Err(DecodeError::Invalid(ref m)) if m.contains("too large")));
     }
 
     #[test]

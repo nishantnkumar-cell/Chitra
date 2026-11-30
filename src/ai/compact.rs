@@ -103,11 +103,8 @@ mod tests {
     /// A net whose last layer is all zeros gives plain nearest-neighbour 4x.
     #[test]
     fn zero_net_is_nearest_neighbour() {
-        let conv = |cin: usize, cout: usize, v: f32| Conv {
-            cin,
-            cout,
-            w: vec![v; 9 * cin * cout],
-            bias: vec![0.0; cout],
+        let conv = |cin: usize, cout: usize, v: f32| {
+            Conv::new(cin, cout, vec![v; 9 * cin * cout], vec![0.0; cout])
         };
         let mut convs: Vec<Conv> = (0..CONVS - 1)
             .map(|j| conv(if j == 0 { 3 } else { 64 }, 64, 0.01))
