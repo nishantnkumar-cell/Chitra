@@ -18,7 +18,7 @@ mod sha;
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
 use rayon::prelude::*;
@@ -565,8 +565,10 @@ pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<Dynamic
         }
         None => {
             set_device("processor".into());
-            tiled(src.as_raw(), w, h, s, tile, pad, model, |crop, pw, ph| {
-                net.run_cpu(crop, pw, ph)
+            pool().install(|| {
+                tiled(src.as_raw(), w, h, s, tile, pad, model, |crop, pw, ph| {
+                    net.run_cpu(crop, pw, ph)
+                })
             })
         }
     };
@@ -574,6 +576,30 @@ pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<Dynamic
     let rgb = ImageBuffer::<Rgb<f32>, _>::from_raw(ow as u32, oh as u32, out)
         .ok_or("internal size error")?;
     finish(image, DynamicImage::ImageRgb32F(rgb))
+}
+
+/// Most cores the processor path uses. More rarely helps: on chips with
+/// several core groups (chiplets), cores beyond one group mostly wait on
+/// memory.
+const MAX_THREADS: usize = 4;
+
+/// The processor path's own threads, at most `MAX_THREADS`. Kept apart from
+/// the global pool so photo loading and thumbnails, which use that pool,
+/// never wait behind a long upscale.
+fn pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = std::env::var("CHITRA_AI_THREADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(cores.min(MAX_THREADS));
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("chitra-ai-{i}"))
+            .build()
+            .expect("AI thread pool")
+    })
 }
 
 fn set_device(d: String) {
