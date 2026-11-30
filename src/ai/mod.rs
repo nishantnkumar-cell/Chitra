@@ -583,9 +583,10 @@ pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<Dynamic
 /// memory.
 const MAX_THREADS: usize = 4;
 
-/// The processor path's own threads, at most `MAX_THREADS`. Kept apart from
-/// the global pool so photo loading and thumbnails, which use that pool,
-/// never wait behind a long upscale.
+/// The processor path's own threads, at most `MAX_THREADS`, at low priority.
+/// Kept apart from the global pool so photo loading and thumbnails, which
+/// use that pool, never wait behind a long upscale, and below everything
+/// else so the rest of the computer stays responsive while it runs.
 fn pool() -> &'static rayon::ThreadPool {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
@@ -597,9 +598,19 @@ fn pool() -> &'static rayon::ThreadPool {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|i| format!("chitra-ai-{i}"))
+            .start_handler(|_| lower_priority())
             .build()
             .expect("AI thread pool")
     })
+}
+
+/// Run the calling thread at the lowest priority (Linux nice 19). Elsewhere
+/// the system's own scheduling is left as it is.
+fn lower_priority() {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 19);
+    }
 }
 
 fn set_device(d: String) {
@@ -695,9 +706,9 @@ fn tiled(
     let one = |t: &Tile| run(&crop(src, w, h, t), t.pw, t.ph);
     let (ow, oh) = (w * s, h * s);
     let mut out = vec![0f32; ow * oh * 3];
-    // A large model's tile needs about 300 MB while it runs, so only a few
-    // run at once.
-    let at_once = if model == Model::Fast { usize::MAX } else { 6 };
+    // A large model's tile needs about 300 MB while it runs, so only two run
+    // at once; each tile already uses every AI thread.
+    let at_once = if model == Model::Fast { usize::MAX } else { 2 };
     for chunk in list.chunks(at_once.min(list.len().max(1))) {
         let done: Vec<Vec<f32>> = chunk.par_iter().map(one).collect();
         for (t, big) in chunk.iter().zip(done) {

@@ -43,8 +43,9 @@ ndarray = { version = "0.17", default-features = false, features = ["std"] }
 pollster = { version = "1.0.3", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Safe sendmsg, to hand the print portal the PDF as an open file.
-rustix = { version = "1.1.6", default-features = false, features = ["std", "net"] }
+# Safe sendmsg, to hand the print portal the PDF as an open file, and
+# setpriority, to run the AI upscaler's threads at low priority.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "process", "thread"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
