@@ -72,7 +72,9 @@ pub(super) fn why_not() -> String {
 }
 
 /// Weights uploaded for one network, keyed by the network's address.
-static NETS: Mutex<Option<(usize, Arc<GpuNet>)>> = Mutex::new(None);
+/// The network last uploaded, with the CPU-side network it came from. Holding
+/// that keeps its address from being reused by a different model.
+static NETS: Mutex<Option<(Ready, Arc<GpuNet>)>> = Mutex::new(None);
 
 pub(super) fn forget() {
     if let Ok(mut n) = NETS.lock() {
@@ -402,19 +404,20 @@ fn upload_net(g: &Gpu, net: &Ready) -> GpuNet {
 }
 
 fn net_on_gpu(g: &Gpu, net: &Ready) -> Arc<GpuNet> {
-    let key = match net {
-        Ready::Compact(n) => Arc::as_ptr(n) as usize,
-        Ready::Rrdb(n) => Arc::as_ptr(n) as usize,
+    let same = |a: &Ready| match (a, net) {
+        (Ready::Compact(a), Ready::Compact(b)) => Arc::ptr_eq(a, b),
+        (Ready::Rrdb(a), Ready::Rrdb(b)) => Arc::ptr_eq(a, b),
+        _ => false,
     };
     let mut cache = NETS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((k, n)) = cache.as_ref()
-        && *k == key
+        && same(k)
     {
         return n.clone();
     }
     *cache = None;
     let n = Arc::new(upload_net(g, net));
-    *cache = Some((key, n.clone()));
+    *cache = Some((net.clone(), n.clone()));
     n
 }
 
