@@ -768,8 +768,11 @@ fn lost() -> bool {
 
 /// Stop using the graphics card for the rest of the session (after a
 /// panic inside the graphics driver layer, for instance).
-pub(super) fn give_up() {
-    note("the graphics driver failed; using the processor");
+pub(super) fn give_up(why: &str) {
+    // The first line is enough to tell failures apart in the window.
+    let why = why.lines().next().unwrap_or(why);
+    eprintln!("graphics driver failed: {why}");
+    note(format!("the graphics driver failed ({why}); using the processor"));
     LOST.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 

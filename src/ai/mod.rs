@@ -548,8 +548,13 @@ pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<Dynamic
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             gpu::upscale(&net, src.as_raw(), w, h, tile_override().map(|t| t.0), pad)
         }))
-        .unwrap_or_else(|_| {
-            gpu::give_up();
+        .unwrap_or_else(|e| {
+            let why = e
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| e.downcast_ref::<&str>().copied())
+                .unwrap_or("unknown error");
+            gpu::give_up(why);
             None
         })
     } else {
