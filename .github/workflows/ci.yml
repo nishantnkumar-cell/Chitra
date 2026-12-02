@@ -10,10 +10,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Size budget for the Windows exe, in bytes (24 MiB). HEIC and AVIF add
-  # about 2.3 MB, unwinding for per-file crash isolation about 2.7 MB, and
-  # running the AI upscaler on the graphics card (wgpu, DirectX 12) about 2.4 MB.
-  MAX_EXE_BYTES: 25165824
+  # Size budget for the Windows exe, in bytes (25 MiB). HEIC and AVIF add
+  # about 2.3 MB, unwinding for per-file crash isolation about 2.7 MB,
+  # running the AI upscaler on the graphics card (wgpu, DirectX 12) about
+  # 2.4 MB, and the face models' engine built for speed (opt-level 3) with
+  # its graphics card shaders about 0.2 MB.
+  MAX_EXE_BYTES: 26214400
 
 # Read-only token by default; only the release job may write.
 permissions:
