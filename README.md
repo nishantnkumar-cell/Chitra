@@ -248,7 +248,7 @@ Exit codes: 0 all converted, 1 some files failed (or none were found), 2 bad arg
 | `--sharpen-radius PX` | Sharpen radius in output pixels (default: by scale) |
 | `--sharpen-threshold N` | Sharpen brightness changes under N (0-255) less (default 3) |
 | `--ai` | Upscale with an optional AI model, on the graphics card when there is one |
-| `--ai-model MODEL` | `natural` (default), `quick`, `best`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
+| `--ai-model MODEL` | `fast` (default), `natural`, `quick`, `best`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
 | `--ai-strength N` | How much of the AI result to use, 0-100 (default 100); lower keeps more of the photo as it was |
 | `-o, --out DIR` | Output folder (default: next to each input) |
 | `-n, --rename PATTERN` | Tokens `{name}` `{parent}` `{n}` `{n:03}` `{ext}` |
@@ -305,8 +305,9 @@ or ONNX runtime needed. Pick one under **AI model**:
 
 | Model | Download | Good for |
 |---|---|---|
-| **Natural** | 7 MB | The default: natural skin and texture rather than a smooth, plastic look; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE)) |
-| **Quick** | 1 MB | About twice as fast as Natural; for photos in good condition ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
+| **Fast** | 10 MB | The default: quick and clean, also on faces; skin can look a little smooth (Real-ESRGAN general-x4v3) |
+| **Natural** | 7 MB | More natural skin and texture than Fast; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE), fidelity version) |
+| **Quick** | 1 MB | Quickest; for photos in good condition ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
 | **Best** | 33 MB | Most detail without invented texture; much slower ([4xNomos8kSC](https://huggingface.co/Phips/4xNomos8kSC)) |
 | **Best 2x** | 67 MB | Real-ESRGAN's full model trained for 2x |
 | **Faithful** | 67 MB | Real-ESRGAN before its sharpening training: invents the least texture; softer |
@@ -328,8 +329,8 @@ use **Choose files…**.
 Each model works at its own size (4x, or 2x for Best 2x) and the result is
 then resized to the size you chose. On the processor the AI is much slower
 than Classic: on a 4-core processor a 1600 x 1200 photo at 4x takes about
-40 seconds with Natural and 14 with Quick, and the Best, Faithful and Best 2x
-models take ten to twenty times longer than Natural, so use them on a graphics
+25 seconds with Fast, 40 with Natural and 14 with Quick, and the Best,
+Faithful and Best 2x models take ten to twenty times longer than Natural, so use them on a graphics
 card or for small photos. The
 preview shows a smaller area for AI, and the window says whether the graphics
 card or the processor was used. Files are named `{name}_2x_ai` and so on.
@@ -340,7 +341,7 @@ and `--ai` switches to the AI method (at the model's own size unless
 
 ```
 chitra-cli convert old\ --to jpg --scale 2 --denoise 30 --sharpen 80 --rename "{name}_2x"
-chitra-cli ai-model download natural best
+chitra-cli ai-model download fast best
 chitra-cli convert old\ --to png --ai --ai-strength 80 --rename "{name}_4x_ai"
 chitra-cli convert old\ --to png --ai-model best --scale 2 --rename "{name}_2x_best"
 ```

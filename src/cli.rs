@@ -45,8 +45,8 @@ CONVERT OPTIONS:
         --ai                 Enlarge with an AI model instead
                              of Lanczos3: sharper, real-looking detail, but
                              slow. Uses the graphics card when it can.
-        --ai-model MODEL     natural (default), quick, best, best-2x, faithful
-                             or drawings; see chitra-cli ai-model list.
+        --ai-model MODEL     fast (default), natural, quick, best, best-2x,
+                             faithful or drawings; see chitra-cli ai-model list.
                              Download first: chitra-cli ai-model download MODEL
         --ai-strength N      How much of the AI result to use, 0-100 (default
                              100); lower keeps more of the photo as it was
@@ -182,7 +182,7 @@ fn parse_convert(
                 let v = parser.value()?.string()?;
                 ai_model = Some(chitra::ai::Model::from_id(&v).ok_or_else(|| {
                     format!(
-                        "unknown --ai-model '{v}' (natural, quick, best, best-2x, faithful or drawings)"
+                        "unknown --ai-model '{v}' (fast, natural, quick, best, best-2x, faithful or drawings)"
                     )
                 })?);
             }
@@ -678,14 +678,14 @@ pub fn run_ai_model(args: Vec<OsString>) -> ExitCode {
                     Some(m) => models.push(m),
                     None => {
                         eprintln!(
-                            "error: unknown model '{n}' (natural, quick, best, best-2x, faithful, drawings or all)"
+                            "error: unknown model '{n}' (fast, natural, quick, best, best-2x, faithful, drawings or all)"
                         );
                         return ExitCode::from(2);
                     }
                 }
             }
             if models.is_empty() {
-                models.push(Model::Natural);
+                models.push(Model::Fast);
             }
             for m in models {
                 println!(

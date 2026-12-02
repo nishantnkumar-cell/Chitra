@@ -152,7 +152,7 @@ impl Default for EnhanceDialog {
             threshold: 3.0,
             denoise: DEFAULT_DENOISE,
             ai: false,
-            ai_model: chitra::ai::Model::Natural,
+            ai_model: chitra::ai::Model::Fast,
             ai_strength: 100.0,
             ai_ready: false,
             ai_job: None,
@@ -196,7 +196,9 @@ fn auto_name(scale: u32, ai: bool) -> String {
 fn max_preview_pixels(ai: Option<chitra::ai::Model>) -> f32 {
     match ai {
         None => MAX_PREVIEW_PIXELS,
-        Some(chitra::ai::Model::Natural | chitra::ai::Model::Quick) => 2_500_000.0,
+        Some(chitra::ai::Model::Fast | chitra::ai::Model::Natural | chitra::ai::Model::Quick) => {
+            2_500_000.0
+        }
         Some(_) => 600_000.0,
     }
 }

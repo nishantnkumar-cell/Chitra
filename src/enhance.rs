@@ -48,7 +48,7 @@ impl EnhanceOptions {
             threshold: 3.0,
             denoise: 0.0,
             ai: false,
-            ai_model: crate::ai::Model::Natural,
+            ai_model: crate::ai::Model::Fast,
             ai_strength: 1.0,
         }
     }
