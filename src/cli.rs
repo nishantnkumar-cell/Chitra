@@ -51,6 +51,9 @@ CONVERT OPTIONS:
                              Download first: chitra-cli ai-model download MODEL
         --ai-strength N      How much of the AI result to use, 0-100 (default
                              100); lower keeps more of the photo as it was
+        --ai-area X,Y,W,H    With the faces models: run the model only on this
+                             part of the photo (say, the face) and Fast on the
+                             rest, blended at the edges; much quicker
         --denoise N          Reduce grain and JPEG colour blotches first,
                              0-100 (try 30)
         --sharpen PERCENT    Sharpen by this amount, 0-300 (try 80)
@@ -130,6 +133,7 @@ fn parse_convert(
     let mut ai = false;
     let mut ai_strength: Option<f32> = None;
     let mut ai_model: Option<chitra::ai::Model> = None;
+    let mut ai_area: Option<(u32, u32, u32, u32)> = None;
 
     while let Some(arg) = parser.next()? {
         match arg {
@@ -194,6 +198,21 @@ fn parse_convert(
                 }
                 ai_strength = Some(n / 100.0);
             }
+            Long("ai-area") => {
+                let v = parser.value()?.string()?;
+                let n: Vec<u32> = v
+                    .split(',')
+                    .map(|p| p.trim().parse())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| "--ai-area takes X,Y,WIDTH,HEIGHT in pixels")?;
+                let [x, y, w, h] = n[..] else {
+                    return Err("--ai-area takes X,Y,WIDTH,HEIGHT in pixels".into());
+                };
+                if w == 0 || h == 0 {
+                    return Err("--ai-area must have a width and height".into());
+                }
+                ai_area = Some((x, y, w, h));
+            }
             Long("denoise") => {
                 let d: f32 = parser.value()?.parse()?;
                 if !(0.0..=100.0).contains(&d) {
@@ -245,6 +264,7 @@ fn parse_convert(
         || ai
         || ai_model.is_some()
         || ai_strength.is_some()
+        || ai_area.is_some()
     {
         if opts.resize.is_some() {
             return Err("use either --resize or --scale/--sharpen, not both".into());
@@ -264,6 +284,12 @@ fn parse_convert(
         }
         if let Some(n) = ai_strength {
             e.ai_strength = n;
+        }
+        if ai_area.is_some() {
+            if !e.ai_model.is_face() {
+                return Err("--ai-area works with --ai-model faces or faces-faithful".into());
+            }
+            e.ai_area = ai_area;
         }
         if e.ai && scale.is_none() {
             let s = e.ai_model.scale();

@@ -1,0 +1,51 @@
+# Arch Linux package (also CachyOS, EndeavourOS, Manjaro), built from source.
+#   cd packaging/arch && makepkg -si      # pacman -R chitra removes it
+pkgname=chitra
+pkgver=0.7.0
+pkgrel=1
+pkgdesc="Fast photo viewer and batch converter"
+arch=('x86_64' 'aarch64')
+url="https://github.com/nishantnkumar-cell/Chitra"
+license=('AGPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'gstreamer' 'gst-plugins-base-libs' 'gst-plugins-good'
+         'vulkan-icd-loader' 'hicolor-icon-theme')
+makedepends=('cargo' 'git' 'pkgconf')
+optdepends=('gst-libav: H.264 and HEVC video playback'
+            'xdg-desktop-portal: file dialogs')
+options=('!lto')
+source=("$pkgname::git+https://github.com/nishantnkumar-cell/Chitra.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release --bins
+}
+
+check() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    ./target/release/chitra-cli --version
+}
+
+package() {
+    cd "$pkgname"
+    local id=io.github.nishantnkumar_cell.Chitra
+    install -Dm755 target/release/chitra "$pkgdir/usr/bin/chitra"
+    install -Dm755 target/release/chitra-cli "$pkgdir/usr/bin/chitra-cli"
+    install -Dm644 "packaging/linux/$id.desktop" "$pkgdir/usr/share/applications/$id.desktop"
+    install -Dm644 "packaging/linux/$id.metainfo.xml" "$pkgdir/usr/share/metainfo/$id.metainfo.xml"
+    for icon in packaging/linux/icons/hicolor/*/apps/"$id".png; do
+        size=$(basename "$(dirname "$(dirname "$icon")")")
+        install -Dm644 "$icon" "$pkgdir/usr/share/icons/hicolor/$size/apps/$id.png"
+    done
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

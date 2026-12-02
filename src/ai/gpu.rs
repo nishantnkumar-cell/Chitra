@@ -11,6 +11,8 @@
 
 use std::sync::{Arc, Mutex};
 
+mod dat;
+
 use wgpu::util::DeviceExt;
 
 use super::{AdapterEntry, Compute, Ready, crop, place, tiles};
@@ -346,6 +348,7 @@ enum GpuNet {
         last: GpuConv,
         fold: usize,
     },
+    Dat(dat::DatNet),
 }
 
 fn bytes(v: &[f32]) -> Vec<u8> {
@@ -379,8 +382,8 @@ fn upload(g: &Gpu, c: &Conv, slopes: Option<&[f32]>) -> GpuConv {
     }
 }
 
-fn upload_net(g: &Gpu, net: &Ready) -> GpuNet {
-    match net {
+fn upload_net(g: &Gpu, net: &Ready) -> Option<GpuNet> {
+    Some(match net {
         Ready::Compact(n) => GpuNet::Compact(
             n.convs
                 .iter()
@@ -397,7 +400,7 @@ fn upload_net(g: &Gpu, net: &Ready) -> GpuNet {
                 .collect(),
             head: upload(g, &n.head, None),
         },
-        Ready::Dat(_) => unreachable!("DAT models run on the processor"),
+        Ready::Dat(n) => GpuNet::Dat(dat::upload_net(g, n)?),
         Ready::Rrdb(n) => {
             let p = n.parts();
             let up = |c: &Conv| upload(g, c, None);
@@ -416,26 +419,27 @@ fn upload_net(g: &Gpu, net: &Ready) -> GpuNet {
                 fold: p.fold,
             }
         }
-    }
+    })
 }
 
-fn net_on_gpu(g: &Gpu, net: &Ready) -> Arc<GpuNet> {
+fn net_on_gpu(g: &Gpu, net: &Ready) -> Option<Arc<GpuNet>> {
     let same = |a: &Ready| match (a, net) {
         (Ready::Compact(a), Ready::Compact(b)) => Arc::ptr_eq(a, b),
         (Ready::Nerve(a), Ready::Nerve(b)) => Arc::ptr_eq(a, b),
         (Ready::Rrdb(a), Ready::Rrdb(b)) => Arc::ptr_eq(a, b),
+        (Ready::Dat(a), Ready::Dat(b)) => Arc::ptr_eq(a, b),
         _ => false,
     };
     let mut cache = NETS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((k, n)) = cache.as_ref()
         && same(k)
     {
-        return n.clone();
+        return Some(n.clone());
     }
     *cache = None;
-    let n = Arc::new(upload_net(g, net));
+    let n = Arc::new(upload_net(g, net)?);
     *cache = Some((net.clone(), n.clone()));
-    n
+    Some(n)
 }
 
 // ----- the arena ------------------------------------------------------------------
@@ -464,6 +468,7 @@ struct Layout {
     u1b: usize,
     u2a: usize,
     u2b: usize,
+    dat: dat::Layout,
 }
 
 impl Layout {
@@ -512,6 +517,11 @@ impl Layout {
                 l.out_len = n4 * 3;
                 l.out = take(l.out_len);
             }
+            GpuNet::Dat(_) => {
+                let d = dat::Layout::new(pw, ph);
+                take(d.total);
+                (l.input, l.out, l.out_len, l.dat) = (d.input, d.out, d.out_len, d);
+            }
         }
         l.total = at;
         l
@@ -550,6 +560,14 @@ enum Op<'a> {
         c: usize,
         src: usize,
         dst: usize,
+    },
+    /// A kernel of the DAT shaders with its parameter words and grid.
+    Dat {
+        net: &'a dat::DatNet,
+        kernel: dat::Kernel,
+        params: [u32; 16],
+        groups: [u32; 3],
+        flops: f64,
     },
 }
 
@@ -667,14 +685,16 @@ fn ops<'a>(net: &'a GpuNet, l: &Layout, pw: usize, ph: usize) -> Vec<Op<'a>> {
             v.push(conv(hr, leaky, g4, l.u2b, 64, l.u2a, 64));
             v.push(conv(last, Act::None, g4, l.u2a, 64, l.out, 3));
         }
+        GpuNet::Dat(d) => v = dat::ops(d, &l.dat, pw, ph),
     }
     v
 }
 
-/// The 12 words of an operation's parameter block.
-fn params(op: &Op) -> [u32; 12] {
+/// The words of an operation's parameter block.
+fn params(op: &Op) -> [u32; 16] {
     let u = |v: usize| v as u32;
-    match op {
+    let p: [u32; 12] = match op {
+        Op::Dat { params, .. } => return *params,
         Op::Conv {
             conv,
             act,
@@ -732,7 +752,10 @@ fn params(op: &Op) -> [u32; 12] {
         Op::Up { w, h, c, src, dst } => {
             [u(*w), u(*h), u(*c), u(*src), u(*dst), 0, 0, 0, 0, 0, 0, 0]
         }
-    }
+    };
+    let mut out = [0; 16];
+    out[..12].copy_from_slice(&p);
+    out
 }
 
 // ----- running ------------------------------------------------------------------
@@ -756,21 +779,14 @@ pub(super) fn upscale(
     if *g.broken.lock().ok()? || lost() {
         return None;
     }
-    // The transformer models have no graphics card version yet.
-    if matches!(net, Ready::Dat(_)) {
-        return None;
-    }
-    let gnet = net_on_gpu(g, net);
-    let fold = match &*gnet {
-        GpuNet::Rrdb { fold, .. } => *fold,
-        GpuNet::Compact(_) | GpuNet::Nerve { .. } => 1,
-    };
+    let gnet = net_on_gpu(g, net)?;
+    let fold = fold_of(&gnet);
     // The largest tile whose maps fit in one binding, at least the CPU's.
     let cap = g.max_binding.min(ARENA_CAP);
     let fits = |t: usize| arena_bytes(&gnet, (t + 2 * pad).next_multiple_of(fold)) <= cap;
     let tile = match fixed_tile {
         Some(t) => Some(t).filter(|&t| fits(t))?,
-        None => [1024, 768, 512, 448, 384, 320, 256, 192, 128, 96, 64]
+        None => [1024, 768, 512, 448, 384, 320, 256, 192, 160, 128, 96, 64]
             .into_iter()
             .find(|&t| t <= g.max_tile && fits(t))?,
     };
@@ -839,6 +855,7 @@ pub(super) fn give_up(why: &str) {
 fn flops(op: &Op) -> f64 {
     match op {
         Op::Conv { conv, w, h, .. } => (w * h * conv.cin * conv.cout * 18) as f64,
+        Op::Dat { flops, .. } => *flops,
         _ => 0.0,
     }
 }
@@ -891,6 +908,7 @@ fn run_tile(
     let padded = match net {
         // Already padded, with a border that holds real neighbours.
         GpuNet::Nerve { .. } => nerve::expand(rgb, pw, ph),
+        GpuNet::Dat(_) => dat::input(rgb, pw, ph),
         _ => chitra_nn::conv::pad(&input, chitra_nn::conv::Geo { w: iw, h: ih }, ic),
     };
 
@@ -930,7 +948,7 @@ fn run_tile(
                 let pb = wgpu::BufferBinding {
                     buffer: &pbuf,
                     offset: at,
-                    size: wgpu::BufferSize::new(48),
+                    size: wgpu::BufferSize::new(64),
                 };
                 match op {
                     Op::Conv { conv, w, h, .. } => {
@@ -974,6 +992,17 @@ fn run_tile(
                             (h * f) as u32,
                             1,
                         );
+                    }
+                    Op::Dat {
+                        net,
+                        kernel,
+                        groups,
+                        ..
+                    } => {
+                        let bg = net.bind_group(g, arena, pb);
+                        pass.set_pipeline(net.pipe(*kernel));
+                        pass.set_bind_group(0, &bg, &[]);
+                        pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
                     }
                 }
             }
@@ -1027,13 +1056,14 @@ fn run_tile(
             }
             out
         }
+        GpuNet::Dat(_) => dat::output(&data, pw, ph),
     })
 }
 
 fn fold_of(net: &GpuNet) -> usize {
     match net {
         GpuNet::Rrdb { fold, .. } => *fold,
-        GpuNet::Compact(_) | GpuNet::Nerve { .. } => 1,
+        GpuNet::Compact(_) | GpuNet::Nerve { .. } | GpuNet::Dat(_) => 1,
     }
 }
 

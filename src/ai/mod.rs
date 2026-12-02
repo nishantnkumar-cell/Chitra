@@ -19,7 +19,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
+use image::{DynamicImage, ImageBuffer, Rgb, Rgb32FImage, Rgba};
 use rayon::prelude::*;
 
 pub use sha::{file_sha256, sha256_hex};
@@ -223,6 +223,11 @@ impl Model {
     }
 
     /// How much the model enlarges; other sizes are resampled from it.
+    /// The slow face models, which can be limited to a face area.
+    pub fn is_face(self) -> bool {
+        matches!(self, Model::FacesSharp | Model::FacesFaithful)
+    }
+
     pub fn scale(self) -> u32 {
         match self {
             Model::Best2x => 2,
@@ -594,12 +599,102 @@ impl Ready {
 /// enlargement, keeping more of the photo as it was. Alpha is enlarged
 /// separately.
 pub fn upscale(image: &DynamicImage, model: Model, strength: f32) -> Result<DynamicImage, String> {
+    let rgb = enlarge(image.to_rgb32f(), model, strength)?;
+    finish(image, DynamicImage::ImageRgb32F(rgb))
+}
+
+/// Enlarge with `model` only inside `area` (x, y, width, height in `image`
+/// pixels), for the slow face models: the rest of the photo is enlarged with
+/// Fast (or Lanczos3 when Fast is not installed), and the two are blended
+/// across a margin around the area so no edge shows.
+pub fn upscale_area(
+    image: &DynamicImage,
+    model: Model,
+    area: (u32, u32, u32, u32),
+    strength: f32,
+) -> Result<DynamicImage, String> {
+    if !installed(model) {
+        return Err(not_installed(model));
+    }
+    let (w, h) = (image.width(), image.height());
+    let s = model.scale();
+    // The area, clipped to the photo.
+    let (ax, ay) = (area.0.min(w), area.1.min(h));
+    let (ax1, ay1) = (
+        area.0.saturating_add(area.2).min(w),
+        area.1.saturating_add(area.3).min(h),
+    );
+    let src = image.to_rgb32f();
+    let rest = if Model::Fast.scale() == s && installed(Model::Fast) {
+        enlarge(src.clone(), Model::Fast, strength)?
+    } else {
+        crate::resize::resize_with(
+            &DynamicImage::ImageRgb32F(src.clone()),
+            w * s,
+            h * s,
+            crate::resize::FilterType::Lanczos3,
+        )
+        .into_rgb32f()
+    };
+    if ax1 <= ax || ay1 <= ay {
+        return finish(image, DynamicImage::ImageRgb32F(rest));
+    }
+    // The area with room around it: the model sees what is next to the
+    // edges, and the blend has somewhere to go.
+    let reach = AREA_FEATHER + AREA_CONTEXT;
+    let (x0, y0) = (ax.saturating_sub(reach), ay.saturating_sub(reach));
+    let (x1, y1) = ((ax1 + reach).min(w), (ay1 + reach).min(h));
+    let crop = image::imageops::crop_imm(&src, x0, y0, x1 - x0, y1 - y0).to_image();
+    let face = enlarge(crop, model, strength)?;
+    let mut out = rest;
+    let fw = face.width();
+    // How much of the face result to use along one axis at output pixel
+    // `v`: all of it inside the area, fading out across the feather.
+    let weight = |v: u32, lo: u32, hi: u32| {
+        let u = (v as f32 + 0.5) / s as f32;
+        let d = (lo as f32 - u).max(u - hi as f32).max(0.0) / AREA_FEATHER as f32;
+        let t = (1.0 - d).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let row = (w * s * 3) as usize;
+    out.par_chunks_mut(row)
+        .enumerate()
+        .skip((y0 * s) as usize)
+        .take(((y1 - y0) * s) as usize)
+        .for_each(|(oy, line)| {
+            let wy = weight(oy as u32, ay, ay1);
+            if wy == 0.0 {
+                return;
+            }
+            let fy = oy as u32 - y0 * s;
+            for fx in 0..fw {
+                let ox = x0 * s + fx;
+                let k = wy * weight(ox, ax, ax1);
+                if k == 0.0 {
+                    continue;
+                }
+                let f = face.get_pixel(fx, fy).0;
+                let o = &mut line[(ox * 3) as usize..][..3];
+                for c in 0..3 {
+                    o[c] += k * (f[c] - o[c]);
+                }
+            }
+        });
+    finish(image, DynamicImage::ImageRgb32F(out))
+}
+
+/// Input pixels over which a face area fades into the rest.
+const AREA_FEATHER: u32 = 12;
+/// Further input pixels the face model sees around the area.
+const AREA_CONTEXT: u32 = 16;
+
+/// Enlarge RGB with `model`, `strength` of the way from Lanczos3.
+fn enlarge(src: Rgb32FImage, model: Model, strength: f32) -> Result<Rgb32FImage, String> {
     if !installed(model) {
         return Err(not_installed(model));
     }
     let net = ready(model)?;
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    let src = image.to_rgb32f();
+    let (w, h) = (src.width() as usize, src.height() as usize);
     let s = net.scale();
     let (tile, pad) = tile_override().unwrap_or(model.tiling());
 
@@ -654,7 +749,7 @@ pub fn upscale(image: &DynamicImage, model: Model, strength: f32) -> Result<Dyna
         .into_rgb32f();
         blend(&mut rgb, &plain, strength);
     }
-    finish(image, DynamicImage::ImageRgb32F(rgb))
+    Ok(rgb)
 }
 
 /// `strength * ai + (1 - strength) * plain`, in place.

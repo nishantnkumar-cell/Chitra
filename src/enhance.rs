@@ -36,6 +36,9 @@ pub struct EnhanceOptions {
     /// How much of the AI result to use, 0 to 1; the rest is a plain
     /// Lanczos3 enlargement, which keeps more of the photo as it was.
     pub ai_strength: f32,
+    /// For the face models: run the model only on this part of the photo
+    /// (x, y, width, height), and Fast on the rest; see `ai::upscale_area`.
+    pub ai_area: Option<(u32, u32, u32, u32)>,
 }
 
 impl EnhanceOptions {
@@ -50,6 +53,7 @@ impl EnhanceOptions {
             ai: false,
             ai_model: crate::ai::Model::Fast,
             ai_strength: 1.0,
+            ai_area: None,
         }
     }
 
@@ -83,7 +87,12 @@ pub fn enhance(image: &DynamicImage, opts: &EnhanceOptions) -> Result<DynamicIma
     if opts.ai {
         // The model enlarges by its own scale; other sizes are resampled.
         output_size(image.width(), image.height(), opts.ai_model.scale())?;
-        let big = crate::ai::upscale(image, opts.ai_model, opts.ai_strength)?;
+        let big = match opts.ai_area {
+            Some(area) if opts.ai_model.is_face() => {
+                crate::ai::upscale_area(image, opts.ai_model, area, opts.ai_strength)?
+            }
+            _ => crate::ai::upscale(image, opts.ai_model, opts.ai_strength)?,
+        };
         let mut out = if (big.width(), big.height()) == (w, h) {
             big
         } else {
@@ -129,7 +138,18 @@ pub fn enhance_region(
     let x1 = (x + w + margin).min(image.width());
     let y1 = (y + h + margin).min(image.height());
     let crop = image.crop_imm(x0, y0, x1 - x0, y1 - y0);
-    let opts = EnhanceOptions { scale: s, ..*opts };
+    // The face area, moved into the crop (it may lie partly or wholly
+    // outside, which upscale_area clips).
+    let ai_area = opts.ai_area.map(|(ax, ay, aw, ah)| {
+        let (l, t) = (ax.max(x0), ay.max(y0));
+        let (r, b) = (ax.saturating_add(aw).max(l), ay.saturating_add(ah).max(t));
+        (l - x0, t - y0, r - l, b - t)
+    });
+    let opts = EnhanceOptions {
+        scale: s,
+        ai_area,
+        ..*opts
+    };
     let big = enhance(&crop, &opts)?;
     Ok(big.crop_imm((x - x0) * s, (y - y0) * s, w * s, h * s))
 }

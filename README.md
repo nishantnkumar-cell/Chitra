@@ -68,6 +68,14 @@ installs system-wide and can check for updates itself):
 sudo apt install ./chitra_<version>_amd64.deb      # sudo apt remove chitra removes it
 ```
 
+**Arch Linux** (and CachyOS, EndeavourOS, Manjaro): build a native package
+from source with the PKGBUILD in the repository (needs `base-devel`):
+
+```
+git clone https://github.com/nishantnkumar-cell/Chitra && cd Chitra/packaging/arch
+makepkg -si                                       # sudo pacman -R chitra removes it
+```
+
 **Tarball** (no Flatpak needed; installs into `~/.local`, no root):
 
 ```
@@ -250,6 +258,7 @@ Exit codes: 0 all converted, 1 some files failed (or none were found), 2 bad arg
 | `--ai` | Upscale with an optional AI model, on the graphics card when there is one |
 | `--ai-model MODEL` | `fast` (default), `natural`, `quick`, `best`, `faces`, `faces-faithful`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
 | `--ai-strength N` | How much of the AI result to use, 0-100 (default 100); lower keeps more of the photo as it was |
+| `--ai-area X,Y,W,H` | With `faces` or `faces-faithful`: run the model only on this part of the photo (the face) and Fast on the rest |
 | `-o, --out DIR` | Output folder (default: next to each input) |
 | `-n, --rename PATTERN` | Tokens `{name}` `{parent}` `{n}` `{n:03}` `{ext}` |
 | `-r, --recursive` | Include sub-folders; the structure is mirrored under `--out` |
@@ -334,9 +343,11 @@ than Classic: on a 4-core processor a 1600 x 1200 photo at 4x takes about
 25 seconds with Fast, 40 with Natural and 14 with Quick, and the Best,
 Faithful and Best 2x models take ten to twenty times longer than Natural,
 so use them on a graphics card or for small photos. The two Faces models
-are slower still, about ten minutes per megapixel of the original on four
-cores, and run only on the processor for now: use them on small portraits,
-or check a face in the preview first. The
+are slower still: about ten minutes per megapixel of the original on four
+processor cores, much less on a graphics card. To save time, zoom the
+preview in on the face and click **Use the part in view**: the Faces model
+then runs only there (outlined), the rest of the photo uses Fast, and the
+two are blended at the edges. The
 preview shows a smaller area for AI, and the window says whether the graphics
 card or the processor was used. Files are named `{name}_2x_ai` and so on.
 

@@ -107,6 +107,11 @@ pub struct EnhanceDialog {
     /// A model download or import running in the background.
     ai_job: Option<Receiver<Result<(), String>>>,
     ai_msg: Option<String>,
+    /// Face models: the part of the photo they run on (the rest uses Fast);
+    /// `None` for the whole photo.
+    face_area: Option<Region>,
+    /// The part of the photo in view, for "Use the part in view".
+    visible: Option<Region>,
 
     /// Points on screen per output pixel; `None` until the first frame picks one.
     zoom: Option<f32>,
@@ -157,6 +162,8 @@ impl Default for EnhanceDialog {
             ai_ready: false,
             ai_job: None,
             ai_msg: None,
+            face_area: None,
+            visible: None,
             zoom: None,
             center: Pos2::ZERO,
             preview: None,
@@ -216,7 +223,15 @@ impl EnhanceDialog {
             ai: self.ai,
             ai_model: self.ai_model,
             ai_strength: self.ai_strength / 100.0,
+            ai_area: self.face_area_in_use(),
         }
+    }
+
+    /// The face area, when it applies: a face model on this photo only.
+    fn face_area_in_use(&self) -> Option<Region> {
+        (self.ai && self.ai_model.is_face() && self.scope == Scope::Current)
+            .then_some(self.face_area)
+            .flatten()
     }
 
     /// Open the window on `path`, loading it unless it is already loaded.
@@ -235,6 +250,8 @@ impl EnhanceDialog {
             return;
         }
         self.error = None;
+        // A face area belongs to one photo.
+        self.face_area = None;
         let (tx, rx) = mpsc::channel();
         let p = path.clone();
         std::thread::spawn(move || {
@@ -438,7 +455,13 @@ impl EnhanceDialog {
         }
         // The AI preview is made once for the whole photo, so the view is
         // not limited by how much can be enhanced quickly.
-        let cap = max_preview_pixels((self.ai && self.ai_view.is_none()).then_some(self.ai_model));
+        // With a face area most of the photo uses Fast.
+        let model = if self.face_area_in_use().is_some() {
+            chitra::ai::Model::Fast
+        } else {
+            self.ai_model
+        };
+        let cap = max_preview_pixels((self.ai && self.ai_view.is_none()).then_some(model));
         if w * s * h * s > cap {
             z_min = z_min.max((pane.x * pane.y / cap).sqrt());
         }
@@ -583,6 +606,7 @@ impl EnhanceDialog {
         };
 
         let visible = region(self.center, half, w, h);
+        self.visible = Some(visible);
         if self.ai {
             self.ai_show(ui.ctx(), &full, visible);
         } else {
@@ -613,6 +637,20 @@ impl EnhanceDialog {
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                     Color32::WHITE,
                 );
+            }
+        }
+        // The face area, outlined on both panes.
+        if let Some((fx, fy, fw, fh)) = self.face_area_in_use() {
+            let stroke = egui::Stroke::new(1.5, ui.visuals().selection.stroke.color);
+            for rect in [left, right] {
+                let map =
+                    |x: f32, y: f32| rect.center() + (Vec2::new(x, y) - self.center.to_vec2()) * k;
+                let r = Rect::from_min_max(
+                    map(fx as f32, fy as f32),
+                    map((fx + fw) as f32, (fy + fh) as f32),
+                );
+                ui.painter_at(rect)
+                    .rect_stroke(r, 0.0, stroke, egui::StrokeKind::Outside);
             }
         }
         if self.ai && self.ai_view.is_none() && self.preview_error.is_none() {
@@ -1019,6 +1057,9 @@ impl EnhanceDialog {
                 self.ai_ready = chitra::ai::installed(self.ai_model);
                 self.ai_msg = None;
             }
+            if self.ai_model.is_face() && self.scope == Scope::Current {
+                self.face_area_controls(ui);
+            }
         }
         if self.ai {
             self.ai_device_picker(ui);
@@ -1092,6 +1133,38 @@ impl EnhanceDialog {
                 self.ai_button(ui);
             }
         });
+    }
+
+    /// Face models: run on the face only (the part in view), Fast elsewhere.
+    fn face_area_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    self.visible.is_some(),
+                    egui::Button::new("Use the part in view"),
+                )
+                .on_hover_text(
+                    "Zoom in on the face first. The face model then runs only \
+                     there and the rest of the photo uses Fast, which is many \
+                     times quicker. The edges are blended.",
+                )
+                .clicked()
+            {
+                self.face_area = self.visible;
+            }
+            if self.face_area.is_some() && ui.button("Whole photo").clicked() {
+                self.face_area = None;
+            }
+        });
+        match self.face_area {
+            Some((x, y, w, h)) => ui.weak(format!(
+                "Face model on {w} × {h} px at {x}, {y} (outlined); Fast on the rest."
+            )),
+            None => ui.weak(
+                "Face model on the whole photo (slow). To save time, zoom in on \
+                 the face and click Use the part in view.",
+            ),
+        };
     }
 
     /// Getting the AI model: download it, or pick files downloaded by hand.

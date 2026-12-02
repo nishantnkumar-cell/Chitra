@@ -21,25 +21,25 @@ use rayon::prelude::*;
 use crate::conv::{Act, Conv, Geo, conv3x3, pad};
 use crate::pth::Weights;
 
-const DIM: usize = 180;
+pub const DIM: usize = 180;
 const HEADS: usize = 6;
-const HEAD_DIM: usize = DIM / HEADS;
+pub const HEAD_DIM: usize = DIM / HEADS;
 /// Spatial windows: 8 rows by 32 columns, and 32 by 8.
-const SPLIT: (usize, usize) = (8, 32);
-const FFN: usize = 4 * DIM;
+pub const SPLIT: (usize, usize) = (8, 32);
+pub const FFN: usize = 4 * DIM;
 const LN_EPS: f32 = 1e-5;
 const BN_EPS: f32 = 1e-5;
 /// The training set's mean colour, taken off the input and added back.
-const MEAN: [f32; 3] = [0.4488, 0.4371, 0.4040];
+pub const MEAN: [f32; 3] = [0.4488, 0.4371, 0.4040];
 /// Rows per piece of work in the per-token layers.
 const ROWS: usize = 256;
 
 /// A fully connected layer, `x * w + b` with `w` as `cin x cout`.
-struct Linear {
-    cin: usize,
-    cout: usize,
-    w: Vec<f32>,
-    b: Vec<f32>,
+pub struct Linear {
+    pub cin: usize,
+    pub cout: usize,
+    pub w: Vec<f32>,
+    pub b: Vec<f32>,
 }
 
 impl Linear {
@@ -108,9 +108,9 @@ fn batch_norm(wts: &Weights, name: &str, c: usize) -> Result<(Vec<f32>, Vec<f32>
     Ok((scale, shift))
 }
 
-struct Norm {
-    g: Vec<f32>,
-    b: Vec<f32>,
+pub struct Norm {
+    pub g: Vec<f32>,
+    pub b: Vec<f32>,
 }
 
 impl Norm {
@@ -143,11 +143,11 @@ impl Norm {
 }
 
 /// A depthwise 3x3 convolution with zero padding (BatchNorm folded in).
-struct DwConv {
-    c: usize,
+pub struct DwConv {
+    pub c: usize,
     /// `w[k * c + ch]` for kernel position `k`.
-    w: Vec<f32>,
-    b: Vec<f32>,
+    pub w: Vec<f32>,
+    pub b: Vec<f32>,
 }
 
 impl DwConv {
@@ -287,9 +287,9 @@ fn sigmoid(x: f32) -> f32 {
 }
 
 /// The small gates beside each attention: `fc -> BN -> GELU -> fc`.
-struct Gate {
-    a: Linear,
-    b: Linear,
+pub struct Gate {
+    pub a: Linear,
+    pub b: Linear,
 }
 
 impl Gate {
@@ -359,11 +359,14 @@ impl Gate {
 
 /// One half of a spatial attention: windows of `hs x ws` tokens over
 /// `DIM / 2` channels in 3 heads.
-struct Windows {
-    hs: usize,
-    ws: usize,
+pub struct Windows {
+    pub hs: usize,
+    pub ws: usize,
     /// `bias[(head * n + i) * n + j]` for tokens `i`, `j` of a window.
-    bias: Vec<f32>,
+    pub bias: Vec<f32>,
+    /// The same by offset: `table[(dy * (2 ws - 1) + dx) * 3 + head]`,
+    /// with `dy = i_row - j_row + hs - 1` and likewise `dx`.
+    pub table: Vec<f32>,
 }
 
 impl Windows {
@@ -408,7 +411,12 @@ impl Windows {
                 }
             }
         }
-        Ok(Windows { hs, ws, bias })
+        Ok(Windows {
+            hs,
+            ws,
+            bias,
+            table,
+        })
     }
 
     /// Attend within windows. `qkv` is `w x h` tokens of `3 * DIM`; this half
@@ -528,26 +536,26 @@ fn softmax(row: &mut [f32]) {
     row.iter_mut().for_each(|a| *a *= inv);
 }
 
-enum Attention {
+pub enum Attention {
     /// Window attention in two halves, the second with the windows turned.
     Spatial { halves: [Windows; 2], shifted: bool },
     /// Attention between channels over the whole tile, per head.
     Channel { temperature: Vec<f32> },
 }
 
-struct Block {
-    norm1: Norm,
-    qkv: Linear,
-    attention: Attention,
-    dwconv: DwConv,
-    channel_gate: Gate,
-    spatial_gate: Gate,
-    proj: Linear,
-    norm2: Norm,
-    fc1: Linear,
-    sg_norm: Norm,
-    sg_conv: DwConv,
-    fc2: Linear,
+pub struct Block {
+    pub norm1: Norm,
+    pub qkv: Linear,
+    pub attention: Attention,
+    pub dwconv: DwConv,
+    pub channel_gate: Gate,
+    pub spatial_gate: Gate,
+    pub proj: Linear,
+    pub norm2: Norm,
+    pub fc1: Linear,
+    pub sg_norm: Norm,
+    pub sg_conv: DwConv,
+    pub fc2: Linear,
 }
 
 impl Block {
@@ -712,20 +720,20 @@ fn add_into(dst: &mut [f32], src: &[f32]) {
         .for_each(|(d, s)| d.iter_mut().zip(s).for_each(|(d, s)| *d += s));
 }
 
-struct Group {
-    blocks: Vec<Block>,
-    conv: Conv,
+pub struct Group {
+    pub blocks: Vec<Block>,
+    pub conv: Conv,
 }
 
 pub struct Net {
-    first: Conv,
-    before: Norm,
-    groups: Vec<Group>,
-    norm: Norm,
-    after_body: Conv,
-    before_up: Conv,
-    up: [Conv; 2],
-    last: Conv,
+    pub first: Conv,
+    pub before: Norm,
+    pub groups: Vec<Group>,
+    pub norm: Norm,
+    pub after_body: Conv,
+    pub before_up: Conv,
+    pub up: [Conv; 2],
+    pub last: Conv,
 }
 
 impl Net {
