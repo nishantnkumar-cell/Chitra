@@ -5,8 +5,8 @@
 
 use rayon::prelude::*;
 
-use super::conv::{Act, Conv, Geo, conv3x3, pad, up2};
-use super::pth::Weights;
+use crate::conv::{Act, Conv, Geo, conv3x3, pad, up2};
+use crate::pth::Weights;
 
 const FEAT: usize = 64;
 const GROW: usize = 32;
@@ -15,8 +15,7 @@ const GROW: usize = 32;
 const WIDE: usize = FEAT + 4 * GROW;
 const LEAKY: Act<'static> = Act::Leaky(0.2);
 
-#[cfg(feature = "gpu")]
-pub(super) struct Parts<'a> {
+pub struct Parts<'a> {
     pub first: &'a Conv,
     pub blocks: &'a [[[Conv; 5]; 3]],
     pub body: &'a Conv,
@@ -27,7 +26,7 @@ pub(super) struct Parts<'a> {
     pub fold: usize,
 }
 
-pub(super) struct Net {
+pub struct Net {
     first: Conv,
     /// `blocks[b][r][l]`: layer `l` of dense block `r` of residual block `b`.
     blocks: Vec<[[Conv; 5]; 3]>,
@@ -84,7 +83,6 @@ impl Net {
     }
 
     /// The layers, for uploading to the graphics card.
-    #[cfg(feature = "gpu")]
     pub fn parts(&self) -> Parts<'_> {
         Parts {
             first: &self.first,
@@ -199,7 +197,7 @@ fn take(wide: &[f32], c: usize, at: usize) -> Vec<f32> {
 
 /// Fold each `f x f` block into `3 f f` channels, in PyTorch's
 /// `pixel_unshuffle` order (colour, row in block, column in block).
-pub(super) fn unfold(rgb: &[f32], w: usize, h: usize, f: usize) -> Vec<f32> {
+pub fn unfold(rgb: &[f32], w: usize, h: usize, f: usize) -> Vec<f32> {
     let (sw, sh, c) = (w / f, h / f, 3 * f * f);
     let mut out = vec![0f32; sw * sh * c];
     for y in 0..sh {

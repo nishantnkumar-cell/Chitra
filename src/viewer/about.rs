@@ -60,7 +60,7 @@ const CREDITS: &[(&str, &str, &str)] = &[
         "Ubuntu Font Licence, OFL-1.1",
     ),
     (
-        "NERVE, 4xLSDIRCompactC3, 4xNomos8kSC models (Philip Hofmann)",
+        "NERVE, 4xLSDIRCompactC3, 4xNomos8kSC, 4xFaceUpDAT, 4xFFHQDAT models (Philip Hofmann)",
         "AI upscaling (optional download)",
         "Apache-2.0, CC BY 4.0",
     ),

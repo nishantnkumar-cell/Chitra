@@ -7,17 +7,13 @@
 //! into the config folder, or picked by hand, and only ever accepted when its
 //! SHA-256 matches the published file. The networks run in plain Rust, on
 //! the graphics card when one is available (see `gpu`) and otherwise on the
-//! processor, where the convolutions are matrix products (`conv`). The photo
+//! processor, where the convolutions are matrix products (`chitra_nn::conv`). The photo
 //! is processed in overlapping tiles.
 
-mod compact;
-mod conv;
 #[cfg(feature = "gpu")]
 mod gpu;
-mod nerve;
-mod pth;
-mod rrdb;
-mod sha;
+
+use chitra_nn::{compact, dat, nerve, pth, rrdb, sha};
 
 use std::fs;
 use std::path::PathBuf;
@@ -71,6 +67,20 @@ pub const NOMOS8K_SC: ModelFile = ModelFile {
     bytes: 33_467_822,
 };
 
+pub const FACEUP: ModelFile = ModelFile {
+    name: "4xFaceUpDAT.safetensors",
+    url: "https://huggingface.co/Phips/4xFaceUpDAT/resolve/main/4xFaceUpDAT.safetensors",
+    sha256: "1b2b269509ca58b99c282a4158fb05e58dfa87bb3453f00c0ad178c762c04c5a",
+    bytes: 154_152_604,
+};
+
+pub const FFHQ: ModelFile = ModelFile {
+    name: "4xFFHQDAT.safetensors",
+    url: "https://huggingface.co/Phips/4xFFHQDAT/resolve/main/4xFFHQDAT.safetensors",
+    sha256: "fa91faa8c1f72c32646d71abf51e952c81b4984948e89e6e5a8c40822a6cf3cc",
+    bytes: 154_152_604,
+};
+
 pub const X2PLUS: ModelFile = ModelFile {
     name: "RealESRGAN_x2plus.pth",
     url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
@@ -93,7 +103,9 @@ pub const ANIME: ModelFile = ModelFile {
 };
 
 /// Every file any model uses, for recognising hand-downloaded copies.
-const ALL_FILES: [&ModelFile; 8] = [
+const ALL_FILES: [&ModelFile; 10] = [
+    &FACEUP,
+    &FFHQ,
     &GENERAL,
     &WEAK_DENOISE,
     &NERVE,
@@ -119,6 +131,12 @@ pub enum Model {
     /// 4xNomos8kSC: the full ESRGAN network trained on Nomos8k, most detail
     /// without invented texture. Much slower.
     Best,
+    /// 4xFaceUpDAT: a transformer trained on faces; sharp eyes, lashes and
+    /// lips, adding some detail that was not in the photo. Very slow.
+    FacesSharp,
+    /// 4xFFHQDAT: the same network trained on FFHQ faces; stays closer to
+    /// the photo. Very slow.
+    FacesFaithful,
     /// RealESRGAN_x2plus: the full Real-ESRGAN model trained for 2x.
     Best2x,
     /// RealESRNet_x4plus: Real-ESRGAN before its sharpening (GAN) training,
@@ -130,11 +148,13 @@ pub enum Model {
 }
 
 impl Model {
-    pub const ALL: [Model; 7] = [
+    pub const ALL: [Model; 9] = [
         Model::Fast,
         Model::Natural,
         Model::Quick,
         Model::Best,
+        Model::FacesSharp,
+        Model::FacesFaithful,
         Model::Best2x,
         Model::Faithful,
         Model::Drawings,
@@ -147,6 +167,8 @@ impl Model {
             Model::Natural => "natural",
             Model::Quick => "quick",
             Model::Best => "best",
+            Model::FacesSharp => "faces",
+            Model::FacesFaithful => "faces-faithful",
             Model::Best2x => "best-2x",
             Model::Faithful => "faithful",
             Model::Drawings => "drawings",
@@ -163,6 +185,8 @@ impl Model {
             Model::Natural => "Natural",
             Model::Quick => "Quick",
             Model::Best => "Best",
+            Model::FacesSharp => "Faces",
+            Model::FacesFaithful => "Faces (faithful)",
             Model::Best2x => "Best 2x",
             Model::Faithful => "Faithful",
             Model::Drawings => "Drawings",
@@ -175,6 +199,10 @@ impl Model {
             Model::Natural => "Natural skin and texture; cleans up JPEG damage and old photos.",
             Model::Quick => "Quickest; for photos in good condition.",
             Model::Best => "Most detail without invented texture. Much slower.",
+            Model::FacesSharp => {
+                "Portraits: sharp eyes, lashes and lips; adds some detail. Very slow."
+            }
+            Model::FacesFaithful => "Portraits, staying closer to the photo. Very slow.",
             Model::Best2x => "A full model trained for 2x: quicker than Best for 2x results.",
             Model::Faithful => "Invents less texture; softer, closer to the photo.",
             Model::Drawings => "For drawings, cartoons and anime: clean lines and flat colour.",
@@ -188,6 +216,8 @@ impl Model {
             Model::Natural => "NERVE by Philip Hofmann (Apache-2.0)",
             Model::Quick => "4xLSDIRCompactC3 by Philip Hofmann (CC BY 4.0)",
             Model::Best => "4xNomos8kSC by Philip Hofmann (CC BY 4.0)",
+            Model::FacesSharp => "4xFaceUpDAT by Philip Hofmann (CC BY 4.0)",
+            Model::FacesFaithful => "4xFFHQDAT by Philip Hofmann (CC BY 4.0)",
             _ => "Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause)",
         }
     }
@@ -206,6 +236,8 @@ impl Model {
             Model::Natural => &[&NERVE],
             Model::Quick => &[&LSDIR_C3],
             Model::Best => &[&NOMOS8K_SC],
+            Model::FacesSharp => &[&FACEUP],
+            Model::FacesFaithful => &[&FFHQ],
             Model::Best2x => &[&X2PLUS],
             Model::Faithful => &[&NET_X4PLUS],
             Model::Drawings => &[&ANIME],
@@ -223,6 +255,9 @@ impl Model {
         match self {
             Model::Quick | Model::Fast => (256, 20),
             Model::Natural => (320, 24),
+            // DAT pads to 32-token windows and attends across the whole
+            // tile, so tiles are large with a wide overlap.
+            Model::FacesSharp | Model::FacesFaithful => (160, 32),
             _ => (128, 20),
         }
     }
@@ -462,6 +497,7 @@ static LAST_DEVICE: Mutex<String> = Mutex::new(String::new());
 #[derive(Clone)]
 enum Ready {
     Compact(Arc<compact::Net>),
+    Dat(Arc<dat::Net>),
     Nerve(Arc<nerve::Net>),
     Rrdb(Arc<rrdb::Net>),
 }
@@ -499,6 +535,7 @@ fn load(model: Model) -> Result<Ready, String> {
     let w = pth::Weights::parse(file.name, &bytes)?;
     Ok(match model {
         Model::Natural => Ready::Nerve(Arc::new(nerve::Net::load(&w)?)),
+        Model::FacesSharp | Model::FacesFaithful => Ready::Dat(Arc::new(dat::Net::load(&w)?)),
         Model::Quick => Ready::Compact(Arc::new(compact::Net::load(&w)?)),
         Model::Fast => {
             let twin = model.files()[1];
@@ -534,7 +571,7 @@ fn ready(model: Model) -> Result<Ready, String> {
 impl Ready {
     fn scale(&self) -> usize {
         match self {
-            Ready::Compact(_) | Ready::Nerve(_) => 4,
+            Ready::Compact(_) | Ready::Nerve(_) | Ready::Dat(_) => 4,
             Ready::Rrdb(n) => n.scale(),
         }
     }
@@ -544,6 +581,7 @@ impl Ready {
         match self {
             Ready::Compact(n) => n.run(rgb, w, h),
             Ready::Nerve(n) => n.run(rgb, w, h),
+            Ready::Dat(n) => n.run(rgb, w, h),
             Ready::Rrdb(n) => n.run(rgb, w, h),
         }
     }
@@ -760,10 +798,11 @@ fn tiled(
     let mut out = vec![0f32; ow * oh * 3];
     // A large model's tile needs about 300 MB while it runs, so only two run
     // at once; each tile already uses every AI thread.
-    let at_once = if matches!(model, Model::Quick | Model::Fast) {
-        usize::MAX
-    } else {
-        2
+    // The face models need about half a gigabyte per tile; one at a time.
+    let at_once = match model {
+        Model::Quick | Model::Fast => usize::MAX,
+        Model::FacesSharp | Model::FacesFaithful => 1,
+        _ => 2,
     };
     for chunk in list.chunks(at_once.min(list.len().max(1))) {
         let done: Vec<Vec<f32>> = chunk.par_iter().map(one).collect();

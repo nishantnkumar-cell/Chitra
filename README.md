@@ -248,7 +248,7 @@ Exit codes: 0 all converted, 1 some files failed (or none were found), 2 bad arg
 | `--sharpen-radius PX` | Sharpen radius in output pixels (default: by scale) |
 | `--sharpen-threshold N` | Sharpen brightness changes under N (0-255) less (default 3) |
 | `--ai` | Upscale with an optional AI model, on the graphics card when there is one |
-| `--ai-model MODEL` | `fast` (default), `natural`, `quick`, `best`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
+| `--ai-model MODEL` | `fast` (default), `natural`, `quick`, `best`, `faces`, `faces-faithful`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
 | `--ai-strength N` | How much of the AI result to use, 0-100 (default 100); lower keeps more of the photo as it was |
 | `-o, --out DIR` | Output folder (default: next to each input) |
 | `-n, --rename PATTERN` | Tokens `{name}` `{parent}` `{n}` `{n:03}` `{ext}` |
@@ -309,6 +309,8 @@ or ONNX runtime needed. Pick one under **AI model**:
 | **Natural** | 7 MB | More natural skin and texture than Fast; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE), fidelity version) |
 | **Quick** | 1 MB | Quickest; for photos in good condition ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
 | **Best** | 33 MB | Most detail without invented texture; much slower ([4xNomos8kSC](https://huggingface.co/Phips/4xNomos8kSC)) |
+| **Faces** | 154 MB | Portraits: sharp eyes, lashes and lips, adding some detail that was not in the photo; very slow, so best for small photos ([4xFaceUpDAT](https://huggingface.co/Phips/4xFaceUpDAT)) |
+| **Faces (faithful)** | 154 MB | Portraits, staying closer to the photo; very slow ([4xFFHQDAT](https://huggingface.co/Phips/4xFFHQDAT)) |
 | **Best 2x** | 67 MB | Real-ESRGAN's full model trained for 2x |
 | **Faithful** | 67 MB | Real-ESRGAN before its sharpening training: invents the least texture; softer |
 | **Drawings** | 18 MB | Drawings, cartoons and anime: clean lines and flat colour (Real-ESRGAN) |
@@ -330,8 +332,11 @@ Each model works at its own size (4x, or 2x for Best 2x) and the result is
 then resized to the size you chose. On the processor the AI is much slower
 than Classic: on a 4-core processor a 1600 x 1200 photo at 4x takes about
 25 seconds with Fast, 40 with Natural and 14 with Quick, and the Best,
-Faithful and Best 2x models take ten to twenty times longer than Natural, so use them on a graphics
-card or for small photos. The
+Faithful and Best 2x models take ten to twenty times longer than Natural,
+so use them on a graphics card or for small photos. The two Faces models
+are slower still, about ten minutes per megapixel of the original on four
+cores, and run only on the processor for now: use them on small portraits,
+or check a face in the preview first. The
 preview shows a smaller area for AI, and the window says whether the graphics
 card or the processor was used. Files are named `{name}_2x_ai` and so on.
 
@@ -418,9 +423,9 @@ viewing and every other format are identical in both builds. The lossy encoders 
 yet, so macOS ARM builds need `--no-default-features`.
 
 The optional AI upscaling models are not included in Chitra; Chitra
-downloads them only when you ask. NERVE (Apache-2.0) and the 4xLSDIRCompactC3
-and 4xNomos8kSC models (CC BY 4.0) are by Philip Hofmann and come from his
-Hugging Face pages; the Real-ESRGAN models (by Xintao Wang and others) are
+downloads them only when you ask. NERVE (Apache-2.0) and the
+4xLSDIRCompactC3, 4xNomos8kSC, 4xFaceUpDAT and 4xFFHQDAT models (CC BY 4.0)
+are by Philip Hofmann and come from his Hugging Face pages; the Real-ESRGAN models (by Xintao Wang and others) are
 BSD-3-Clause licensed and come from the Real-ESRGAN GitHub releases.
 
 ## Memory safety

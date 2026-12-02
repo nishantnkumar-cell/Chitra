@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 
 use wgpu::util::DeviceExt;
 
-use super::compact;
-use super::conv::{Act, Conv};
-use super::nerve;
-use super::rrdb;
 use super::{AdapterEntry, Compute, Ready, crop, place, tiles};
+use chitra_nn::compact;
+use chitra_nn::conv::{Act, Conv};
+use chitra_nn::nerve;
+use chitra_nn::rrdb;
 
 const SHADER: &str = include_str!("gpu.wgsl");
 /// Bytes per parameter block; uniform offsets must be 256-aligned.
@@ -397,6 +397,7 @@ fn upload_net(g: &Gpu, net: &Ready) -> GpuNet {
                 .collect(),
             head: upload(g, &n.head, None),
         },
+        Ready::Dat(_) => unreachable!("DAT models run on the processor"),
         Ready::Rrdb(n) => {
             let p = n.parts();
             let up = |c: &Conv| upload(g, c, None);
@@ -755,6 +756,10 @@ pub(super) fn upscale(
     if *g.broken.lock().ok()? || lost() {
         return None;
     }
+    // The transformer models have no graphics card version yet.
+    if matches!(net, Ready::Dat(_)) {
+        return None;
+    }
     let gnet = net_on_gpu(g, net);
     let fold = match &*gnet {
         GpuNet::Rrdb { fold, .. } => *fold,
@@ -886,7 +891,7 @@ fn run_tile(
     let padded = match net {
         // Already padded, with a border that holds real neighbours.
         GpuNet::Nerve { .. } => nerve::expand(rgb, pw, ph),
-        _ => super::conv::pad(&input, super::conv::Geo { w: iw, h: ih }, ic),
+        _ => chitra_nn::conv::pad(&input, chitra_nn::conv::Geo { w: iw, h: ih }, ic),
     };
 
     let list = ops(net, &l, pw, ph);

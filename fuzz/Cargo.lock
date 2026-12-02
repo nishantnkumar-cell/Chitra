@@ -727,9 +727,10 @@ dependencies = [
 
 [[package]]
 name = "chitra"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "arboard",
+ "chitra-nn",
  "eframe",
  "fast_image_resize",
  "heifer",
@@ -741,7 +742,6 @@ dependencies = [
  "md-5",
  "moxcms 0.9.2",
  "natord",
- "ndarray",
  "oxideav-avif",
  "png",
  "raw-window-handle",
@@ -762,6 +762,14 @@ version = "0.0.0"
 dependencies = [
  "chitra",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "chitra-nn"
+version = "0.7.0"
+dependencies = [
+ "ndarray",
+ "rayon",
 ]
 
 [[package]]

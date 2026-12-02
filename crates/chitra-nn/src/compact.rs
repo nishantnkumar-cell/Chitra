@@ -5,11 +5,11 @@
 
 use rayon::prelude::*;
 
-use super::conv::{Act, Conv, Geo, conv3x3, pad};
-use super::pth::Weights;
+use crate::conv::{Act, Conv, Geo, conv3x3, pad};
+use crate::pth::Weights;
 
 #[derive(Clone)]
-pub(super) struct Net {
+pub struct Net {
     pub convs: Vec<Conv>,
     /// PReLU slopes after every convolution but the last.
     pub prelu: Vec<Vec<f32>>,
@@ -88,7 +88,7 @@ impl Net {
 /// The last layer's 48 channels (padded) to the 4x image: pixel shuffle
 /// (channel c * 16 + i * 4 + j goes to sub-pixel (j, i) of colour c) plus the
 /// nearest-neighbour enlargement of the input.
-pub(super) fn shuffle(cur: &[f32], rgb: &[f32], w: usize, h: usize) -> Vec<f32> {
+pub fn shuffle(cur: &[f32], rgb: &[f32], w: usize, h: usize) -> Vec<f32> {
     let g = Geo { w, h };
     let (wp, ow, oh) = (g.wp(), w * 4, h * 4);
     let mut out = vec![0f32; ow * oh * 3];

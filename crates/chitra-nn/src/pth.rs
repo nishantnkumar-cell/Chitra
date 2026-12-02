@@ -39,7 +39,7 @@ struct Tensor {
 }
 
 /// All tensors of a state dict, by name.
-pub(super) struct Weights<'a> {
+pub struct Weights<'a> {
     file: &'a str,
     tensors: HashMap<String, Tensor>,
     storages: HashMap<String, &'a [u8]>,
@@ -237,6 +237,8 @@ fn safetensors<'a>(file: &'a str, b: &'a [u8]) -> Result<Weights<'a>, String> {
             Some("F32") => Dtype::F32,
             Some("F16") => Dtype::F16,
             Some("BF16") => Dtype::Bf16,
+            // Integer buffers (index tables, counters) are never read.
+            Some("I64" | "I32" | "I16" | "I8" | "U8" | "BOOL") => continue,
             _ => return Err(bad(&format!("{name} has an unsupported number type"))),
         };
         let num = |x: &crate::json::Value| {
@@ -655,10 +657,17 @@ mod tests {
         for head in [
             r#"{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,4]}}"#,
             r#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[8,4]}}"#,
-            r#"{"a":{"dtype":"I64","shape":[1],"data_offsets":[0,8]}}"#,
+            r#"{"a":{"dtype":"F64","shape":[1],"data_offsets":[0,8]}}"#,
         ] {
             assert!(Weights::parse("t", &safetensors_file(head, &[0; 8])).is_err());
         }
+        // Integer buffers (DAT's index tables) are skipped, not refused.
+        let head = r#"{"i":{"dtype":"I64","shape":[1],"data_offsets":[0,8]}}"#;
+        assert!(
+            !Weights::parse("t", &safetensors_file(head, &[0; 8]))
+                .unwrap()
+                .has("i")
+        );
         // In range by the header but past the end of the data.
         let head = r#"{"a":{"dtype":"F32","shape":[4],"data_offsets":[0,16]}}"#;
         let file = safetensors_file(head, &[0; 8]);

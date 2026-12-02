@@ -1,0 +1,13 @@
+[package]
+name = "chitra-nn"
+version = "0.7.0"
+edition = "2024"
+rust-version = "1.92"
+description = "Chitra's neural network code: model file readers and the AI upscalers' processor engines"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+# Matrix products (matrixmultiply picks AVX/FMA or NEON at run time).
+ndarray = { version = "0.17", default-features = false, features = ["std"] }
+rayon = "1.12.0"

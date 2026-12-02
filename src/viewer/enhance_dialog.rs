@@ -199,6 +199,8 @@ fn max_preview_pixels(ai: Option<chitra::ai::Model>) -> f32 {
         Some(chitra::ai::Model::Fast | chitra::ai::Model::Natural | chitra::ai::Model::Quick) => {
             2_500_000.0
         }
+        // About ten seconds on four cores.
+        Some(chitra::ai::Model::FacesSharp | chitra::ai::Model::FacesFaithful) => 250_000.0,
         Some(_) => 600_000.0,
     }
 }
