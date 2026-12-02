@@ -1,13 +1,12 @@
-//! Real-ESRGAN's compact model (SRVGGNetCompact): 34 3x3 convolutions of 64
-//! channels with PReLU, a 4x pixel shuffle, and the input enlarged
+//! Real-ESRGAN's compact model (SRVGGNetCompact): a chain of 3x3
+//! convolutions of 64 channels with PReLU (34 in realesr-general-x4v3, 18 in
+//! the LSDIRCompact models), a 4x pixel shuffle, and the input enlarged
 //! nearest-neighbour added back.
 
 use rayon::prelude::*;
 
 use super::conv::{Act, Conv, Geo, conv3x3, pad};
 use super::pth::Weights;
-
-pub(super) const CONVS: usize = 34;
 
 #[derive(Clone)]
 pub(super) struct Net {
@@ -18,42 +17,25 @@ pub(super) struct Net {
 
 impl Net {
     pub fn load(w: &Weights) -> Result<Net, String> {
-        let mut convs = Vec::with_capacity(CONVS);
-        let mut prelu = Vec::with_capacity(CONVS - 1);
-        for j in 0..CONVS {
+        let n = (0..)
+            .take_while(|j| w.has(&format!("body.{}.weight", 2 * j)))
+            .count();
+        if n < 2 {
+            return Err("unexpected model layout".into());
+        }
+        let mut convs = Vec::with_capacity(n);
+        let mut prelu = Vec::with_capacity(n - 1);
+        for j in 0..n {
             let c = Conv::load(w, &format!("body.{}", 2 * j))?;
-            if j < CONVS - 1 {
+            if j < n - 1 {
                 prelu.push(w.get(&format!("body.{}.weight", 2 * j + 1), &[c.cout])?);
             }
             convs.push(c);
         }
-        if convs[0].cin != 3 || convs[CONVS - 1].cout != 48 {
+        if convs[0].cin != 3 || convs[n - 1].cout != 48 {
             return Err("unexpected model layout".into());
         }
         Ok(Net { convs, prelu })
-    }
-
-    /// `t * a + (1 - t) * b`, as Real-ESRGAN blends its two general models.
-    pub fn blend(a: &Net, b: &Net, t: f32) -> Net {
-        Net {
-            convs: a
-                .convs
-                .iter()
-                .zip(&b.convs)
-                .map(|(p, q)| p.mix(q, t))
-                .collect(),
-            prelu: a
-                .prelu
-                .iter()
-                .zip(&b.prelu)
-                .map(|(p, q)| {
-                    p.iter()
-                        .zip(q)
-                        .map(|(x, y)| t * x + (1.0 - t) * y)
-                        .collect()
-                })
-                .collect(),
-        }
     }
 
     /// Run on one `w x h` RGB tile (0..1, row-major), giving the 4x result.
@@ -106,6 +88,7 @@ mod tests {
         let conv = |cin: usize, cout: usize, v: f32| {
             Conv::new(cin, cout, vec![v; 9 * cin * cout], vec![0.0; cout])
         };
+        const CONVS: usize = 34;
         let mut convs: Vec<Conv> = (0..CONVS - 1)
             .map(|j| conv(if j == 0 { 3 } else { 64 }, 64, 0.01))
             .collect();

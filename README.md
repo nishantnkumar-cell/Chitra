@@ -247,9 +247,9 @@ Exit codes: 0 all converted, 1 some files failed (or none were found), 2 bad arg
 | `--sharpen PERCENT` | Sharpen 0-300 (try 80); see [Upscale and sharpen](#upscale-and-sharpen) |
 | `--sharpen-radius PX` | Sharpen radius in output pixels (default: by scale) |
 | `--sharpen-threshold N` | Sharpen brightness changes under N (0-255) less (default 3) |
-| `--ai` | Upscale with an optional AI model (Real-ESRGAN), on the graphics card when there is one |
-| `--ai-model MODEL` | `fast` (default), `best`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
-| `--ai-noise N` | AI noise removal 0-100 (default 50; Fast only) |
+| `--ai` | Upscale with an optional AI model, on the graphics card when there is one |
+| `--ai-model MODEL` | `natural` (default), `quick`, `best`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
+| `--ai-strength N` | How much of the AI result to use, 0-100 (default 100); lower keeps more of the photo as it was |
 | `-o, --out DIR` | Output folder (default: next to each input) |
 | `-n, --rename PATTERN` | Tokens `{name}` `{parent}` `{n}` `{n:03}` `{ext}` |
 | `-r, --recursive` | Include sub-folders; the structure is mirrored under `--out` |
@@ -297,7 +297,7 @@ enlargements smooth and crisp, and stays fast and small.
 
 ### AI method (optional)
 
-**Method: AI** uses Real-ESRGAN models to rebuild detail and remove noise and
+**Method: AI** uses neural networks to rebuild detail and remove noise and
 JPEG artefacts while enlarging. They run inside Chitra in plain Rust, on the
 graphics card when there is one (Vulkan on Windows and Linux, DirectX 12 on
 Windows, Metal on macOS) and otherwise on the processor, with no Python, CUDA
@@ -305,29 +305,32 @@ or ONNX runtime needed. Pick one under **AI model**:
 
 | Model | Download | Good for |
 |---|---|---|
-| **Fast** | 10 MB | Quick general model; removes noise and JPEG artefacts |
-| **Best** | 67 MB | Most detail, especially faces and small or old photos |
-| **Best 2x** | 67 MB | The Best model trained for 2x; four times quicker than Best for 2x results |
-| **Faithful** | 67 MB | Invents less texture than Best (fabric, skin, plastic); softer |
-| **Drawings** | 18 MB | Drawings, cartoons and anime: clean lines and flat colour |
+| **Natural** | 7 MB | The default: natural skin and texture rather than a smooth, plastic look; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE)) |
+| **Quick** | 1 MB | About twice as fast as Natural; for photos in good condition ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
+| **Best** | 33 MB | Most detail without invented texture; much slower ([4xNomos8kSC](https://huggingface.co/Phips/4xNomos8kSC)) |
+| **Best 2x** | 67 MB | Real-ESRGAN's full model trained for 2x |
+| **Faithful** | 67 MB | Real-ESRGAN before its sharpening training: invents the least texture; softer |
+| **Drawings** | 18 MB | Drawings, cartoons and anime: clean lines and flat colour (Real-ESRGAN) |
 
 No model is part of the Chitra download. The first time you pick one,
-**Download** fetches it from the Real-ESRGAN releases on GitHub into the
-Chitra settings folder (`%APPDATA%\Chitra\models`,
+**Download** fetches it (from Hugging Face, or the Real-ESRGAN releases on
+GitHub) into the Chitra settings folder (`%APPDATA%\Chitra\models`,
 `~/Library/Application Support/Chitra/models` or `~/.config/Chitra/models`)
 and checks its SHA-256. Without internet access (the Flatpak has none),
 download the file yourself (`chitra-cli ai-model list` prints the links) and
 use **Choose files…**.
 
-- **AI noise removal** (Fast only): 0 keeps more fine texture, 100 removes
-  the most noise. It blends the Fast model's two files.
+- **AI strength**: how much of the AI result to use (100% by default).
+  Lower values mix in a plain Lanczos3 enlargement, which keeps eyes, faces
+  and fine detail closer to the photo when a model changes them too much.
 - **Sharpen** starts at 0% for AI, since the result is already sharp.
 
 Each model works at its own size (4x, or 2x for Best 2x) and the result is
 then resized to the size you chose. On the processor the AI is much slower
-than Classic: Fast takes about half a minute for a 960 x 1280 photo at 4x on
-a 4-core processor, and the Best, Faithful and Best 2x models take around ten
-times longer, so use them on a graphics card or for small photos. The
+than Classic: on a 4-core processor a 1600 x 1200 photo at 4x takes about
+40 seconds with Natural and 14 with Quick, and the Best, Faithful and Best 2x
+models take ten to twenty times longer than Natural, so use them on a graphics
+card or for small photos. The
 preview shows a smaller area for AI, and the window says whether the graphics
 card or the processor was used. Files are named `{name}_2x_ai` and so on.
 
@@ -337,8 +340,8 @@ and `--ai` switches to the AI method (at the model's own size unless
 
 ```
 chitra-cli convert old\ --to jpg --scale 2 --denoise 30 --sharpen 80 --rename "{name}_2x"
-chitra-cli ai-model download fast best
-chitra-cli convert old\ --to png --ai --ai-noise 50 --rename "{name}_4x_ai"
+chitra-cli ai-model download natural best
+chitra-cli convert old\ --to png --ai --ai-strength 80 --rename "{name}_4x_ai"
 chitra-cli convert old\ --to png --ai-model best --scale 2 --rename "{name}_2x_best"
 ```
 
@@ -413,9 +416,11 @@ then writes WebP and JPEG XL lossless only and does not repack JPEGs;
 viewing and every other format are identical in both builds. The lossy encoders do not build on Apple Silicon
 yet, so macOS ARM builds need `--no-default-features`.
 
-The optional AI upscaling models (Real-ESRGAN, by Xintao Wang and others) are
-BSD-3-Clause licensed. They are not included in Chitra; Chitra downloads them
-from the Real-ESRGAN GitHub releases only when you ask.
+The optional AI upscaling models are not included in Chitra; Chitra
+downloads them only when you ask. NERVE (Apache-2.0) and the 4xLSDIRCompactC3
+and 4xNomos8kSC models (CC BY 4.0) are by Philip Hofmann and come from his
+Hugging Face pages; the Real-ESRGAN models (by Xintao Wang and others) are
+BSD-3-Clause licensed and come from the Real-ESRGAN GitHub releases.
 
 ## Memory safety
 

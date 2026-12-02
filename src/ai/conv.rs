@@ -45,7 +45,8 @@ impl Conv {
         }
     }
 
-    /// Read `<name>.weight` (`[cout][cin][3][3]`) and `<name>.bias`.
+    /// Read `<name>.weight` (`[cout][cin][3][3]`) and `<name>.bias` (zero
+    /// when the layer has none).
     pub fn load(wts: &Weights, name: &str) -> Result<Conv, String> {
         let shape = wts.shape(&format!("{name}.weight"))?.to_vec();
         let [cout, cin, 3, 3] = shape[..] else {
@@ -60,23 +61,12 @@ impl Conv {
                 }
             }
         }
-        let bias = wts.get(&format!("{name}.bias"), &[cout])?;
-        Ok(Conv::new(cin, cout, w, bias))
-    }
-
-    pub fn mix(&self, other: &Conv, t: f32) -> Conv {
-        let mix = |x: &[f32], y: &[f32]| -> Vec<f32> {
-            x.iter()
-                .zip(y)
-                .map(|(p, q)| t * p + (1.0 - t) * q)
-                .collect()
+        let bias = if wts.has(&format!("{name}.bias")) {
+            wts.get(&format!("{name}.bias"), &[cout])?
+        } else {
+            vec![0.0; cout]
         };
-        Conv::new(
-            self.cin,
-            self.cout,
-            mix(&self.w, &other.w),
-            mix(&self.bias, &other.bias),
-        )
+        Ok(Conv::new(cin, cout, w, bias))
     }
 
     /// The 16 transformed `cin x cout` weight matrices, `G g G^T` for each
