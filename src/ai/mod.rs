@@ -36,10 +36,24 @@ pub struct ModelFile {
     pub bytes: u64,
 }
 
+pub const GENERAL: ModelFile = ModelFile {
+    name: "realesr-general-x4v3.pth",
+    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
+    sha256: "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
+    bytes: 4_885_111,
+};
+
+pub const WEAK_DENOISE: ModelFile = ModelFile {
+    name: "realesr-general-wdn-x4v3.pth",
+    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth",
+    sha256: "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca",
+    bytes: 4_885_111,
+};
+
 pub const NERVE: ModelFile = ModelFile {
-    name: "4x_NERVE_OTF_gan.safetensors",
-    url: "https://huggingface.co/Phips/NERVE/resolve/main/models/4x_NERVE_OTF_gan.safetensors",
-    sha256: "b1c0c041293ec0d327ee3b59253cd27177190c403760fe1f0e8f88084e6a2faf",
+    name: "4x_NERVE_OTF_fidelity.safetensors",
+    url: "https://huggingface.co/Phips/NERVE/resolve/main/models/4x_NERVE_OTF_fidelity.safetensors",
+    sha256: "e05f589bde0ba0bb18b55e881b0160b52986df71ce472a6fa28c1e81179adae7",
     bytes: 7_212_448,
 };
 
@@ -79,13 +93,26 @@ pub const ANIME: ModelFile = ModelFile {
 };
 
 /// Every file any model uses, for recognising hand-downloaded copies.
-const ALL_FILES: [&ModelFile; 6] = [&NERVE, &LSDIR_C3, &NOMOS8K_SC, &X2PLUS, &NET_X4PLUS, &ANIME];
+const ALL_FILES: [&ModelFile; 8] = [
+    &GENERAL,
+    &WEAK_DENOISE,
+    &NERVE,
+    &LSDIR_C3,
+    &NOMOS8K_SC,
+    &X2PLUS,
+    &NET_X4PLUS,
+    &ANIME,
+];
 
 /// The AI models Chitra can use. Each is a separate, optional download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Model {
-    /// NERVE (OTF GAN): natural skin and texture, cleans up JPEG damage.
+    /// realesr-general-x4v3 mixed half and half with its weak-denoise twin,
+    /// as Chitra 0.5 did by default: small and quick, clean on faces.
     #[default]
+    Fast,
+    /// NERVE (OTF fidelity): natural skin and texture, cleans up JPEG damage,
+    /// without the streaks the GAN version draws on soft faces.
     Natural,
     /// 4xLSDIRCompactC3: the quickest, for photos in good condition.
     Quick,
@@ -103,7 +130,8 @@ pub enum Model {
 }
 
 impl Model {
-    pub const ALL: [Model; 6] = [
+    pub const ALL: [Model; 7] = [
+        Model::Fast,
         Model::Natural,
         Model::Quick,
         Model::Best,
@@ -115,6 +143,7 @@ impl Model {
     /// The name used on the command line.
     pub fn id(self) -> &'static str {
         match self {
+            Model::Fast => "fast",
             Model::Natural => "natural",
             Model::Quick => "quick",
             Model::Best => "best",
@@ -124,16 +153,13 @@ impl Model {
         }
     }
 
-    /// Reads [`Model::id`]. "fast", the old default, means Natural.
     pub fn from_id(id: &str) -> Option<Model> {
-        if id == "fast" {
-            return Some(Model::Natural);
-        }
         Model::ALL.into_iter().find(|m| m.id() == id)
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Model::Fast => "Fast",
             Model::Natural => "Natural",
             Model::Quick => "Quick",
             Model::Best => "Best",
@@ -145,6 +171,7 @@ impl Model {
 
     pub fn about(self) -> &'static str {
         match self {
+            Model::Fast => "Quick and clean; good all-rounder, also for faces.",
             Model::Natural => "Natural skin and texture; cleans up JPEG damage and old photos.",
             Model::Quick => "Quickest; for photos in good condition.",
             Model::Best => "Most detail without invented texture. Much slower.",
@@ -157,6 +184,7 @@ impl Model {
     /// Who made the model and under which licence, for the window and README.
     pub fn credit(self) -> &'static str {
         match self {
+            Model::Fast => "Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause)",
             Model::Natural => "NERVE by Philip Hofmann (Apache-2.0)",
             Model::Quick => "4xLSDIRCompactC3 by Philip Hofmann (CC BY 4.0)",
             Model::Best => "4xNomos8kSC by Philip Hofmann (CC BY 4.0)",
@@ -174,6 +202,7 @@ impl Model {
 
     pub fn files(self) -> &'static [&'static ModelFile] {
         match self {
+            Model::Fast => &[&GENERAL, &WEAK_DENOISE],
             Model::Natural => &[&NERVE],
             Model::Quick => &[&LSDIR_C3],
             Model::Best => &[&NOMOS8K_SC],
@@ -192,7 +221,7 @@ impl Model {
     /// (50 layers) so it reads a wider overlap.
     fn tiling(self) -> (usize, usize) {
         match self {
-            Model::Quick => (256, 20),
+            Model::Quick | Model::Fast => (256, 20),
             Model::Natural => (320, 24),
             _ => (128, 20),
         }
@@ -471,6 +500,13 @@ fn load(model: Model) -> Result<Ready, String> {
     Ok(match model {
         Model::Natural => Ready::Nerve(Arc::new(nerve::Net::load(&w)?)),
         Model::Quick => Ready::Compact(Arc::new(compact::Net::load(&w)?)),
+        Model::Fast => {
+            let twin = model.files()[1];
+            let b = read_weights(model, twin)?;
+            let weak = compact::Net::load(&pth::Weights::parse(twin.name, &b)?)?;
+            let general = compact::Net::load(&w)?;
+            Ready::Compact(Arc::new(compact::Net::halfway(&general, &weak)?))
+        }
         _ => {
             let net = rrdb::Net::load(&w)?;
             if net.scale() as u32 != model.scale() {
@@ -724,7 +760,11 @@ fn tiled(
     let mut out = vec![0f32; ow * oh * 3];
     // A large model's tile needs about 300 MB while it runs, so only two run
     // at once; each tile already uses every AI thread.
-    let at_once = if model == Model::Quick { usize::MAX } else { 2 };
+    let at_once = if matches!(model, Model::Quick | Model::Fast) {
+        usize::MAX
+    } else {
+        2
+    };
     for chunk in list.chunks(at_once.min(list.len().max(1))) {
         let done: Vec<Vec<f32>> = chunk.par_iter().map(one).collect();
         for (t, big) in chunk.iter().zip(done) {

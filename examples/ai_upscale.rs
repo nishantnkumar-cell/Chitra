@@ -1,6 +1,6 @@
 //! Upscale one photo with an AI model and print the time:
 //! `cargo run --release --example ai_upscale -- in.png out.png [MODEL] [STRENGTH 0-1]`.
-//! MODEL is natural (default), quick, best, best-2x, faithful or drawings;
+//! MODEL is fast (default), natural, quick, best, best-2x, faithful or drawings;
 //! it must be installed (see `chitra-cli ai-model download`).
 
 fn main() {
