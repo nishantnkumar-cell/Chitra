@@ -100,8 +100,8 @@ pub struct EnhanceDialog {
     /// Enlarge with the AI model.
     ai: bool,
     ai_model: chitra::ai::Model,
-    /// AI noise removal, 0 to 100.
-    ai_noise: f32,
+    /// How much of the AI result to use, 0 to 100.
+    ai_strength: f32,
     /// The AI model files are in place.
     ai_ready: bool,
     /// A model download or import running in the background.
@@ -152,8 +152,8 @@ impl Default for EnhanceDialog {
             threshold: 3.0,
             denoise: DEFAULT_DENOISE,
             ai: false,
-            ai_model: chitra::ai::Model::Fast,
-            ai_noise: 50.0,
+            ai_model: chitra::ai::Model::Natural,
+            ai_strength: 100.0,
             ai_ready: false,
             ai_job: None,
             ai_msg: None,
@@ -196,7 +196,7 @@ fn auto_name(scale: u32, ai: bool) -> String {
 fn max_preview_pixels(ai: Option<chitra::ai::Model>) -> f32 {
     match ai {
         None => MAX_PREVIEW_PIXELS,
-        Some(chitra::ai::Model::Fast) => 2_500_000.0,
+        Some(chitra::ai::Model::Natural | chitra::ai::Model::Quick) => 2_500_000.0,
         Some(_) => 600_000.0,
     }
 }
@@ -211,7 +211,7 @@ impl EnhanceDialog {
             denoise: self.denoise,
             ai: self.ai,
             ai_model: self.ai_model,
-            ai_noise: self.ai_noise / 100.0,
+            ai_strength: self.ai_strength / 100.0,
         }
     }
 
@@ -488,8 +488,8 @@ impl EnhanceDialog {
                 format!("{}x, no sharpening", o.scale)
             };
             what += &format!(", AI {}", o.ai_model.label());
-            if o.ai_model.has_noise_control() {
-                what += &format!(" noise {:.0}", o.ai_noise * 100.0);
+            if o.ai_strength < 1.0 {
+                what += &format!(" at {:.0}%", o.ai_strength * 100.0);
             }
             let dev = chitra::ai::last_device();
             if !dev.is_empty() {
@@ -971,7 +971,7 @@ impl EnhanceDialog {
                 .selectable_label(!self.ai, "Classic")
                 .on_hover_text("Lanczos3: fast, faithful, adds no detail");
             let ai = ui.selectable_label(self.ai, "AI").on_hover_text(
-                "Real-ESRGAN: draws plausible fine detail and removes JPEG artefacts. \
+                "A neural network draws plausible fine detail and removes JPEG artefacts. \
                  Much slower than Classic, unless a graphics card can run it, and \
                  each model is a one-time download.",
             );
@@ -1010,6 +1010,7 @@ impl EnhanceDialog {
                     }
                 });
             ui.weak(self.ai_model.about());
+            ui.weak(self.ai_model.credit());
             if self.ai_model != before {
                 self.ai_ready = chitra::ai::installed(self.ai_model);
                 self.ai_msg = None;
@@ -1023,14 +1024,18 @@ impl EnhanceDialog {
         }
         ui.add_space(6.0);
 
-        if self.ai && self.ai_model.has_noise_control() {
-            ui.label("AI noise removal");
-            ui.add(egui::Slider::new(&mut self.ai_noise, 0.0..=100.0).step_by(5.0))
-                .on_hover_text(
-                    "How much grain and JPEG noise the model removes. Lower keeps \
-                     more texture; higher is cleaner but smoother.",
-                );
-        } else if !self.ai {
+        if self.ai {
+            ui.label("AI strength");
+            ui.add(
+                egui::Slider::new(&mut self.ai_strength, 0.0..=100.0)
+                    .suffix("%")
+                    .step_by(5.0),
+            )
+            .on_hover_text(
+                "How much of the AI result to use. Lower mixes in a plain \
+                 enlargement, keeping eyes, faces and fine detail closer to the photo.",
+            );
+        } else {
             ui.label("Reduce noise");
             ui.add(egui::Slider::new(&mut self.denoise, 0.0..=100.0).step_by(5.0))
                 .on_hover_text(
@@ -1073,7 +1078,7 @@ impl EnhanceDialog {
         ui.horizontal(|ui| {
             if ui.button("Reset").clicked() {
                 self.amount = if self.ai { 0.0 } else { 80.0 };
-                self.ai_noise = 50.0;
+                self.ai_strength = 100.0;
                 self.radius_auto = true;
                 self.radius = enhance::default_radius(self.scale);
                 self.threshold = 3.0;
@@ -1103,9 +1108,10 @@ impl EnhanceDialog {
             } else {
                 format!(
                     "The {} model is not installed. It is downloaded once (about {} MB, \
-                     Real-ESRGAN by Xintao Wang et al., BSD licence) and checked before use.",
+                     {}) and checked before use.",
                     m.label(),
-                    mb(bytes)
+                    mb(bytes),
+                    m.credit()
                 )
             })
             .wrap(),

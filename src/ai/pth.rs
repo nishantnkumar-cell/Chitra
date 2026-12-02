@@ -1,4 +1,7 @@
-//! Reading PyTorch `.pth` weight files without PyTorch.
+//! Reading PyTorch `.pth` and `.safetensors` weight files without PyTorch.
+//!
+//! A `.safetensors` file is a little-endian length, a JSON header naming
+//! every tensor with its type, shape and byte range, then the raw data.
 //!
 //! A `.pth` file is an uncompressed zip holding `data.pkl`, a pickle that
 //! names every tensor and points at its raw storage, and one `data/<key>`
@@ -9,11 +12,30 @@
 
 use std::collections::HashMap;
 
-/// A named tensor's place in the archive.
+/// How a tensor's numbers are stored.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Dtype {
+    F32,
+    F16,
+    Bf16,
+}
+
+impl Dtype {
+    fn size(self) -> usize {
+        match self {
+            Dtype::F32 => 4,
+            Dtype::F16 | Dtype::Bf16 => 2,
+        }
+    }
+}
+
+/// A named tensor's place in the archive: its storage, the element where it
+/// starts, its shape and number type.
 struct Tensor {
     key: String,
     offset: usize,
     shape: Vec<usize>,
+    dtype: Dtype,
 }
 
 /// All tensors of a state dict, by name.
@@ -25,6 +47,16 @@ pub(super) struct Weights<'a> {
 
 impl<'a> Weights<'a> {
     pub fn parse(file: &'a str, bytes: &'a [u8]) -> Result<Self, String> {
+        let mut w = if is_safetensors(bytes) {
+            safetensors(file, bytes)?
+        } else {
+            Self::parse_pth(file, bytes)?
+        };
+        w.tensors = esrgan_names(std::mem::take(&mut w.tensors));
+        Ok(w)
+    }
+
+    fn parse_pth(file: &'a str, bytes: &'a [u8]) -> Result<Self, String> {
         let entries = zip_entries(bytes)?;
         let (prefix, pkl) = entries
             .iter()
@@ -33,9 +65,13 @@ impl<'a> Weights<'a> {
         let root = unpickle(pkl).map_err(|e| format!("{file}: {e}"))?;
         let dict = match root {
             V::Dict(items) => {
-                let inner = items.iter().find_map(|(k, v)| match (k, v) {
-                    (V::Str(k), V::Dict(_)) if k == "params_ema" || k == "params" => Some(v),
-                    _ => None,
+                // Training checkpoints keep the averaged weights ("params_ema")
+                // beside the raw ones; the averaged ones are the ones to use.
+                let inner = ["params_ema", "params"].into_iter().find_map(|want| {
+                    items.iter().find_map(|(k, v)| match (k, v) {
+                        (V::Str(k), V::Dict(_)) if k == want => Some(v),
+                        _ => None,
+                    })
                 });
                 match inner {
                     Some(V::Dict(i)) => i.clone(),
@@ -89,24 +125,177 @@ impl<'a> Weights<'a> {
             ));
         }
         let n: usize = shape.iter().product();
+        let size = t.dtype.size();
         // The offset comes from the file: no arithmetic on it may wrap.
         let range = t
             .offset
-            .checked_mul(4)
-            .zip(t.offset.checked_add(n).and_then(|e| e.checked_mul(4)));
+            .checked_mul(size)
+            .zip(t.offset.checked_add(n).and_then(|e| e.checked_mul(size)));
         let data = self
             .storages
             .get(&t.key)
             .zip(range)
             .and_then(|(d, (a, b))| d.get(a..b))
             .ok_or_else(|| format!("{}: data of {name} missing", self.file))?;
-        Ok(data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect())
+        Ok(match t.dtype {
+            Dtype::F32 => data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect(),
+            Dtype::F16 => data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| f16_to_f32(u16::from_le_bytes(*b)))
+                .collect(),
+            Dtype::Bf16 => data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| f32::from_bits((u16::from_le_bytes(*b) as u32) << 16))
+                .collect(),
+        })
     }
+}
+
+/// Models trained with the original ESRGAN code name their layers by
+/// position (`model.0`, `model.1.sub.0.RDB1.conv1.0`, ...); give them the
+/// Real-ESRGAN names the networks look for. Other files are left as they are.
+fn esrgan_names(tensors: HashMap<String, Tensor>) -> HashMap<String, Tensor> {
+    if !tensors.contains_key("model.0.weight") || tensors.contains_key("conv_first.weight") {
+        return tensors;
+    }
+    // The trunk's closing convolution is the `sub` entry with the highest number.
+    let body = tensors
+        .keys()
+        .filter_map(|k| k.strip_prefix("model.1.sub.")?.strip_suffix(".weight"))
+        .filter_map(|n| n.parse::<usize>().ok())
+        .max();
+    tensors
+        .into_iter()
+        .map(|(k, t)| {
+            let (stem, kind) = match k.rsplit_once('.') {
+                Some((s, w)) if w == "weight" || w == "bias" => (s, w),
+                _ => return (k, t),
+            };
+            let name = match stem {
+                "model.0" => "conv_first".to_string(),
+                "model.3" => "conv_up1".to_string(),
+                "model.6" => "conv_up2".to_string(),
+                "model.8" => "conv_hr".to_string(),
+                "model.10" => "conv_last".to_string(),
+                _ => match stem.strip_prefix("model.1.sub.") {
+                    Some(n) if n.parse::<usize>().ok() == body => "conv_body".to_string(),
+                    // `<b>.RDB<r>.conv<i>.0`
+                    Some(rest) => match rest.strip_suffix(".0").map(|r| r.split('.')) {
+                        Some(mut p) => match (p.next(), p.next(), p.next(), p.next()) {
+                            (Some(b), Some(r), Some(c), None) => {
+                                format!("body.{b}.{}.{c}", r.to_lowercase())
+                            }
+                            _ => return (k, t),
+                        },
+                        None => return (k, t),
+                    },
+                    None => return (k, t),
+                },
+            };
+            (format!("{name}.{kind}"), t)
+        })
+        .collect()
+}
+
+// ----- safetensors ----------------------------------------------------------------
+
+/// A header length, then a JSON object.
+fn is_safetensors(b: &[u8]) -> bool {
+    b.len() > 9 && b[8] == b'{'
+}
+
+fn safetensors<'a>(file: &'a str, b: &'a [u8]) -> Result<Weights<'a>, String> {
+    let bad = |why: &str| format!("{file}: {why}");
+    let len = u64::from_le_bytes(b[..8].try_into().map_err(|_| bad("truncated"))?);
+    // Real headers are a few hundred kilobytes at most.
+    let len = usize::try_from(len)
+        .ok()
+        .filter(|&n| n <= 16 << 20)
+        .ok_or_else(|| bad("header too large"))?;
+    let head = b.get(8..8 + len).ok_or_else(|| bad("truncated"))?;
+    let head = std::str::from_utf8(head).map_err(|_| bad("header is not text"))?;
+    let root = crate::json::parse(head).map_err(|e| bad(&e))?;
+    let crate::json::Value::Object(members) = root else {
+        return Err(bad("header is not an object"));
+    };
+    let data = &b[8 + len..];
+    let mut tensors = HashMap::new();
+    for (name, v) in members {
+        if name == "__metadata__" {
+            continue;
+        }
+        let dtype = match v.get("dtype").and_then(|d| d.as_str()) {
+            Some("F32") => Dtype::F32,
+            Some("F16") => Dtype::F16,
+            Some("BF16") => Dtype::Bf16,
+            _ => return Err(bad(&format!("{name} has an unsupported number type"))),
+        };
+        let num = |x: &crate::json::Value| {
+            x.as_f64()
+                .filter(|n| *n >= 0.0 && n.fract() == 0.0 && *n < 1e15)
+                .map(|n| n as usize)
+        };
+        let shape: Option<Vec<usize>> = v
+            .get("shape")
+            .map(|s| s.as_array().iter().map(num).collect())
+            .unwrap_or(None);
+        let offsets: Option<Vec<usize>> = v
+            .get("data_offsets")
+            .map(|s| s.as_array().iter().map(num).collect())
+            .unwrap_or(None);
+        let (Some(shape), Some([start, end])) = (shape, offsets.as_deref()) else {
+            return Err(bad(&format!("{name} is malformed")));
+        };
+        let count = shape
+            .iter()
+            .try_fold(1usize, |a, &d| a.checked_mul(d))
+            .and_then(|n| n.checked_mul(dtype.size()));
+        if *start % dtype.size() != 0 || Some(end.wrapping_sub(*start)) != count || end < start {
+            return Err(bad(&format!("{name} has the wrong size")));
+        }
+        tensors.insert(
+            name,
+            Tensor {
+                key: String::new(),
+                offset: start / dtype.size(),
+                shape,
+                dtype,
+            },
+        );
+    }
+    Ok(Weights {
+        file,
+        tensors,
+        storages: HashMap::from([(String::new(), data)]),
+    })
+}
+
+/// IEEE half precision to single.
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = ((h & 0x8000) as u32) << 16;
+    let exp = ((h >> 10) & 0x1f) as u32;
+    let man = (h & 0x3ff) as u32;
+    let bits = match (exp, man) {
+        (0, 0) => sign,
+        // Subnormal: value is man * 2^-24.
+        (0, m) => {
+            let v = m as f32 * f32::powi(2.0, -24);
+            return if sign != 0 { -v } else { v };
+        }
+        (31, 0) => sign | 0x7f80_0000,
+        (31, m) => sign | 0x7f80_0000 | (m << 13),
+        (e, m) => sign | ((e + 112) << 23) | (m << 13),
+    };
+    f32::from_bits(bits)
 }
 
 // ----- zip --------------------------------------------------------------------
@@ -184,6 +373,7 @@ impl Clone for Tensor {
             key: self.key.clone(),
             offset: self.offset,
             shape: self.shape.clone(),
+            dtype: self.dtype,
         }
     }
 }
@@ -267,12 +457,18 @@ fn reduce(callable: V, args: V) -> V {
             let Some(V::Str(key)) = pid.get(2) else {
                 return V::Opaque;
             };
+            let dtype = match pid.get(1) {
+                Some(V::Global(g)) if g == "torch HalfStorage" => Dtype::F16,
+                Some(V::Global(g)) if g == "torch BFloat16Storage" => Dtype::Bf16,
+                _ => Dtype::F32,
+            };
             let shape: Option<Vec<usize>> = shape.iter().map(as_int).collect();
             match shape {
                 Some(shape) => V::Tensor(Tensor {
                     key: key.clone(),
                     offset: off,
                     shape,
+                    dtype,
                 }),
                 None => V::Opaque,
             }
@@ -424,6 +620,101 @@ fn unpickle(b: &[u8]) -> Result<V, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn safetensors_file(header: &str, data: &[u8]) -> Vec<u8> {
+        let mut b = (header.len() as u64).to_le_bytes().to_vec();
+        b.extend_from_slice(header.as_bytes());
+        b.extend_from_slice(data);
+        b
+    }
+
+    #[test]
+    fn reads_safetensors_in_every_number_type() {
+        let mut data = Vec::new();
+        for v in [1.5f32, -2.0] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        // 1.5 and -2.0 as half and bfloat16.
+        for h in [0x3e00u16, 0xc000, 0x3fc0, 0xc000] {
+            data.extend_from_slice(&h.to_le_bytes());
+        }
+        let head = r#"{"__metadata__":{"x":"y"},
+            "a":{"dtype":"F32","shape":[2],"data_offsets":[0,8]},
+            "b":{"dtype":"F16","shape":[2],"data_offsets":[8,12]},
+            "c":{"dtype":"BF16","shape":[2,1],"data_offsets":[12,16]}}"#;
+        let file = safetensors_file(head, &data);
+        let w = Weights::parse("t", &file).unwrap();
+        assert_eq!(w.get("a", &[2]).unwrap(), [1.5, -2.0]);
+        assert_eq!(w.get("b", &[2]).unwrap(), [1.5, -2.0]);
+        assert_eq!(w.get("c", &[2, 1]).unwrap(), [1.5, -2.0]);
+        assert!(w.get("a", &[1, 2]).is_err());
+    }
+
+    #[test]
+    fn refuses_safetensors_with_bad_ranges() {
+        for head in [
+            r#"{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,4]}}"#,
+            r#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[8,4]}}"#,
+            r#"{"a":{"dtype":"I64","shape":[1],"data_offsets":[0,8]}}"#,
+        ] {
+            assert!(Weights::parse("t", &safetensors_file(head, &[0; 8])).is_err());
+        }
+        // In range by the header but past the end of the data.
+        let head = r#"{"a":{"dtype":"F32","shape":[4],"data_offsets":[0,16]}}"#;
+        let file = safetensors_file(head, &[0; 8]);
+        assert!(Weights::parse("t", &file).unwrap().get("a", &[4]).is_err());
+    }
+
+    #[test]
+    fn half_precision_converts_exactly() {
+        assert_eq!(f16_to_f32(0x0000), 0.0);
+        assert_eq!(f16_to_f32(0x3c00), 1.0);
+        assert_eq!(f16_to_f32(0x7bff), 65504.0);
+        assert_eq!(f16_to_f32(0x0001), f32::powi(2.0, -24));
+        assert_eq!(f16_to_f32(0x8001), -f32::powi(2.0, -24));
+        assert_eq!(f16_to_f32(0xfc00), f32::NEG_INFINITY);
+        assert!(f16_to_f32(0x7e00).is_nan());
+    }
+
+    #[test]
+    fn renames_original_esrgan_layers() {
+        let names = [
+            "model.0.weight",
+            "model.1.sub.0.RDB1.conv1.0.weight",
+            "model.1.sub.22.RDB3.conv5.0.bias",
+            "model.1.sub.23.weight",
+            "model.3.bias",
+            "model.6.weight",
+            "model.8.weight",
+            "model.10.bias",
+        ];
+        let tensors = names
+            .iter()
+            .map(|n| {
+                let t = Tensor {
+                    key: String::new(),
+                    offset: 0,
+                    shape: vec![],
+                    dtype: Dtype::F32,
+                };
+                (n.to_string(), t)
+            })
+            .collect();
+        let mut got: Vec<String> = esrgan_names(tensors).into_keys().collect();
+        got.sort();
+        let mut want = [
+            "conv_first.weight",
+            "body.0.rdb1.conv1.weight",
+            "body.22.rdb3.conv5.bias",
+            "conv_body.weight",
+            "conv_up1.bias",
+            "conv_up2.weight",
+            "conv_hr.weight",
+            "conv_last.bias",
+        ];
+        want.sort();
+        assert_eq!(got, want);
+    }
 
     /// A pickle as `torch.save({"params": OrderedDict(w=tensor)})` writes it.
     #[test]

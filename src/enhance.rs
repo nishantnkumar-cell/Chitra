@@ -33,8 +33,9 @@ pub struct EnhanceOptions {
     pub ai: bool,
     /// Which AI model.
     pub ai_model: crate::ai::Model,
-    /// AI noise removal, 0 (keep noise) to 1 (Fast model only).
-    pub ai_noise: f32,
+    /// How much of the AI result to use, 0 to 1; the rest is a plain
+    /// Lanczos3 enlargement, which keeps more of the photo as it was.
+    pub ai_strength: f32,
 }
 
 impl EnhanceOptions {
@@ -47,8 +48,8 @@ impl EnhanceOptions {
             threshold: 3.0,
             denoise: 0.0,
             ai: false,
-            ai_model: crate::ai::Model::Fast,
-            ai_noise: 0.5,
+            ai_model: crate::ai::Model::Natural,
+            ai_strength: 1.0,
         }
     }
 
@@ -82,7 +83,7 @@ pub fn enhance(image: &DynamicImage, opts: &EnhanceOptions) -> Result<DynamicIma
     if opts.ai {
         // The model enlarges by its own scale; other sizes are resampled.
         output_size(image.width(), image.height(), opts.ai_model.scale())?;
-        let big = crate::ai::upscale(image, opts.ai_model, opts.ai_noise)?;
+        let big = crate::ai::upscale(image, opts.ai_model, opts.ai_strength)?;
         let mut out = if (big.width(), big.height()) == (w, h) {
             big
         } else {

@@ -1,5 +1,7 @@
-//! Optional AI upscaling with the Real-ESRGAN models (BSD-3-Clause, by
-//! Xintao Wang et al.).
+//! Optional AI upscaling. The models are separate downloads: NERVE
+//! (Apache-2.0) and the LSDIRCompact and Nomos8kSC models (CC-BY-4.0), all
+//! by Philip Hofmann, and the Real-ESRGAN models (BSD-3-Clause, by Xintao
+//! Wang et al.).
 //!
 //! The model files are not part of Chitra: each is downloaded on first use
 //! into the config folder, or picked by hand, and only ever accepted when its
@@ -12,6 +14,7 @@ mod compact;
 mod conv;
 #[cfg(feature = "gpu")]
 mod gpu;
+mod nerve;
 mod pth;
 mod rrdb;
 mod sha;
@@ -33,25 +36,25 @@ pub struct ModelFile {
     pub bytes: u64,
 }
 
-pub const GENERAL: ModelFile = ModelFile {
-    name: "realesr-general-x4v3.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
-    sha256: "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
-    bytes: 4_885_111,
+pub const NERVE: ModelFile = ModelFile {
+    name: "4x_NERVE_OTF_gan.safetensors",
+    url: "https://huggingface.co/Phips/NERVE/resolve/main/models/4x_NERVE_OTF_gan.safetensors",
+    sha256: "b1c0c041293ec0d327ee3b59253cd27177190c403760fe1f0e8f88084e6a2faf",
+    bytes: 7_212_448,
 };
 
-pub const WEAK_DENOISE: ModelFile = ModelFile {
-    name: "realesr-general-wdn-x4v3.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth",
-    sha256: "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca",
-    bytes: 4_885_111,
+pub const LSDIR_C3: ModelFile = ModelFile {
+    name: "4xLSDIRCompactC3.safetensors",
+    url: "https://huggingface.co/Phips/4xLSDIRCompactC3/resolve/main/4xLSDIRCompactC3.safetensors",
+    sha256: "8828f49814650bf2a3fe3f347b126323e9e2f2b35eaff5d9bdb0a3e6f16fbd18",
+    bytes: 1_247_008,
 };
 
-pub const X4PLUS: ModelFile = ModelFile {
-    name: "RealESRGAN_x4plus.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
-    sha256: "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
-    bytes: 67_040_989,
+pub const NOMOS8K_SC: ModelFile = ModelFile {
+    name: "4xNomos8kSC.safetensors",
+    url: "https://huggingface.co/Phips/4xNomos8kSC/resolve/main/4xNomos8kSC.safetensors",
+    sha256: "9e158a603ceb1a21de7159cbdf32c402d1d68d03397f3d6d473d0152fc12122c",
+    bytes: 33_467_822,
 };
 
 pub const X2PLUS: ModelFile = ModelFile {
@@ -76,28 +79,23 @@ pub const ANIME: ModelFile = ModelFile {
 };
 
 /// Every file any model uses, for recognising hand-downloaded copies.
-const ALL_FILES: [&ModelFile; 6] = [
-    &GENERAL,
-    &WEAK_DENOISE,
-    &X4PLUS,
-    &X2PLUS,
-    &NET_X4PLUS,
-    &ANIME,
-];
+const ALL_FILES: [&ModelFile; 6] = [&NERVE, &LSDIR_C3, &NOMOS8K_SC, &X2PLUS, &NET_X4PLUS, &ANIME];
 
 /// The AI models Chitra can use. Each is a separate, optional download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Model {
-    /// realesr-general-x4v3 (+ its weak-denoise twin): small and quick.
+    /// NERVE (OTF GAN): natural skin and texture, cleans up JPEG damage.
     #[default]
-    Fast,
-    /// RealESRGAN_x4plus: the full model, best detail, about 15x slower.
+    Natural,
+    /// 4xLSDIRCompactC3: the quickest, for photos in good condition.
+    Quick,
+    /// 4xNomos8kSC: the full ESRGAN network trained on Nomos8k, most detail
+    /// without invented texture. Much slower.
     Best,
-    /// RealESRGAN_x2plus: the full model trained for 2x, four times quicker
-    /// than Best for 2x results.
+    /// RealESRGAN_x2plus: the full Real-ESRGAN model trained for 2x.
     Best2x,
-    /// RealESRNet_x4plus: the full model before its sharpening (GAN)
-    /// training, so it invents less texture and looks softer.
+    /// RealESRNet_x4plus: Real-ESRGAN before its sharpening (GAN) training,
+    /// so it invents less texture and looks softer.
     Faithful,
     /// RealESRGAN_x4plus_anime_6B: a smaller full model for drawings,
     /// cartoons and anime.
@@ -105,8 +103,9 @@ pub enum Model {
 }
 
 impl Model {
-    pub const ALL: [Model; 5] = [
-        Model::Fast,
+    pub const ALL: [Model; 6] = [
+        Model::Natural,
+        Model::Quick,
         Model::Best,
         Model::Best2x,
         Model::Faithful,
@@ -116,7 +115,8 @@ impl Model {
     /// The name used on the command line.
     pub fn id(self) -> &'static str {
         match self {
-            Model::Fast => "fast",
+            Model::Natural => "natural",
+            Model::Quick => "quick",
             Model::Best => "best",
             Model::Best2x => "best-2x",
             Model::Faithful => "faithful",
@@ -124,13 +124,18 @@ impl Model {
         }
     }
 
+    /// Reads [`Model::id`]. "fast", the old default, means Natural.
     pub fn from_id(id: &str) -> Option<Model> {
+        if id == "fast" {
+            return Some(Model::Natural);
+        }
         Model::ALL.into_iter().find(|m| m.id() == id)
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Model::Fast => "Fast",
+            Model::Natural => "Natural",
+            Model::Quick => "Quick",
             Model::Best => "Best",
             Model::Best2x => "Best 2x",
             Model::Faithful => "Faithful",
@@ -140,11 +145,22 @@ impl Model {
 
     pub fn about(self) -> &'static str {
         match self {
-            Model::Fast => "Quick general model; removes noise and JPEG artefacts.",
-            Model::Best => "Most detail, especially faces and small photos. Much slower.",
-            Model::Best2x => "The Best model trained for 2x: quicker than Best for 2x results.",
-            Model::Faithful => "Invents less texture than Best; softer, closer to the photo.",
+            Model::Natural => "Natural skin and texture; cleans up JPEG damage and old photos.",
+            Model::Quick => "Quickest; for photos in good condition.",
+            Model::Best => "Most detail without invented texture. Much slower.",
+            Model::Best2x => "A full model trained for 2x: quicker than Best for 2x results.",
+            Model::Faithful => "Invents less texture; softer, closer to the photo.",
             Model::Drawings => "For drawings, cartoons and anime: clean lines and flat colour.",
+        }
+    }
+
+    /// Who made the model and under which licence, for the window and README.
+    pub fn credit(self) -> &'static str {
+        match self {
+            Model::Natural => "NERVE by Philip Hofmann (Apache-2.0)",
+            Model::Quick => "4xLSDIRCompactC3 by Philip Hofmann (CC BY 4.0)",
+            Model::Best => "4xNomos8kSC by Philip Hofmann (CC BY 4.0)",
+            _ => "Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause)",
         }
     }
 
@@ -158,8 +174,9 @@ impl Model {
 
     pub fn files(self) -> &'static [&'static ModelFile] {
         match self {
-            Model::Fast => &[&GENERAL, &WEAK_DENOISE],
-            Model::Best => &[&X4PLUS],
+            Model::Natural => &[&NERVE],
+            Model::Quick => &[&LSDIR_C3],
+            Model::Best => &[&NOMOS8K_SC],
             Model::Best2x => &[&X2PLUS],
             Model::Faithful => &[&NET_X4PLUS],
             Model::Drawings => &[&ANIME],
@@ -170,16 +187,13 @@ impl Model {
         self.files().iter().map(|f| f.bytes).sum()
     }
 
-    /// Whether the noise-removal strength does anything.
-    pub fn has_noise_control(self) -> bool {
-        self == Model::Fast
-    }
-
     /// Input pixels per tile side, and the overlap read around each tile.
-    /// The large models keep tiles small to bound memory.
+    /// The large models keep tiles small to bound memory; NERVE sees further
+    /// (50 layers) so it reads a wider overlap.
     fn tiling(self) -> (usize, usize) {
         match self {
-            Model::Fast => (256, 20),
+            Model::Quick => (256, 20),
+            Model::Natural => (320, 24),
             _ => (128, 20),
         }
     }
@@ -416,24 +430,15 @@ static LAST_DEVICE: Mutex<String> = Mutex::new(String::new());
 
 // ----- loaded networks ----------------------------------------------------------
 
-enum Engine {
-    Compact {
-        general: compact::Net,
-        weak: compact::Net,
-        /// The last blend made, by noise-removal strength in hundredths.
-        blended: Option<(u32, Arc<compact::Net>)>,
-    },
-    Rrdb(Arc<rrdb::Net>),
-}
-
 #[derive(Clone)]
 enum Ready {
     Compact(Arc<compact::Net>),
+    Nerve(Arc<nerve::Net>),
     Rrdb(Arc<rrdb::Net>),
 }
 
 /// Only one model is kept in memory: the large ones are 64 MB each.
-static LOADED: Mutex<Option<(Model, Engine)>> = Mutex::new(None);
+static LOADED: Mutex<Option<(Model, Ready)>> = Mutex::new(None);
 
 fn forget_loaded() {
     *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -459,59 +464,41 @@ fn read_weights(model: Model, file: &ModelFile) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn load(model: Model) -> Result<Engine, String> {
-    let files = model.files();
-    if model == Model::Fast {
-        let a = read_weights(model, files[0])?;
-        let b = read_weights(model, files[1])?;
-        return Ok(Engine::Compact {
-            general: compact::Net::load(&pth::Weights::parse(files[0].name, &a)?)?,
-            weak: compact::Net::load(&pth::Weights::parse(files[1].name, &b)?)?,
-            blended: None,
-        });
-    }
-    let bytes = read_weights(model, files[0])?;
-    let net = rrdb::Net::load(&pth::Weights::parse(files[0].name, &bytes)?)?;
-    if net.scale() as u32 != model.scale() {
-        return Err(format!("{} has the wrong scale", files[0].name));
-    }
-    Ok(Engine::Rrdb(Arc::new(net)))
-}
-
-/// The network for `model`, loading it if needed; `noise` blends the Fast pair.
-fn ready(model: Model, noise: f32) -> Result<Ready, String> {
-    let mut guard = LOADED.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.as_ref().is_none_or(|(m, _)| *m != model) {
-        *guard = None;
-        *guard = Some((model, load(model)?));
-    }
-    let Some((_, engine)) = guard.as_mut() else {
-        return Err("model not loaded".into());
-    };
-    Ok(match engine {
-        Engine::Rrdb(n) => Ready::Rrdb(n.clone()),
-        Engine::Compact {
-            general,
-            weak,
-            blended,
-        } => {
-            let key = (noise.clamp(0.0, 1.0) * 100.0).round() as u32;
-            match blended {
-                Some((k, n)) if *k == key => Ready::Compact(n.clone()),
-                _ => {
-                    let n = Arc::new(compact::Net::blend(general, weak, key as f32 / 100.0));
-                    *blended = Some((key, n.clone()));
-                    Ready::Compact(n)
-                }
+fn load(model: Model) -> Result<Ready, String> {
+    let file = model.files()[0];
+    let bytes = read_weights(model, file)?;
+    let w = pth::Weights::parse(file.name, &bytes)?;
+    Ok(match model {
+        Model::Natural => Ready::Nerve(Arc::new(nerve::Net::load(&w)?)),
+        Model::Quick => Ready::Compact(Arc::new(compact::Net::load(&w)?)),
+        _ => {
+            let net = rrdb::Net::load(&w)?;
+            if net.scale() as u32 != model.scale() {
+                return Err(format!("{} has the wrong scale", file.name));
             }
+            Ready::Rrdb(Arc::new(net))
         }
     })
+}
+
+/// The network for `model`, loading it if needed.
+fn ready(model: Model) -> Result<Ready, String> {
+    let mut guard = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((m, net)) = guard.as_ref()
+        && *m == model
+    {
+        return Ok(net.clone());
+    }
+    *guard = None;
+    let net = load(model)?;
+    *guard = Some((model, net.clone()));
+    Ok(net)
 }
 
 impl Ready {
     fn scale(&self) -> usize {
         match self {
-            Ready::Compact(_) => 4,
+            Ready::Compact(_) | Ready::Nerve(_) => 4,
             Ready::Rrdb(n) => n.scale(),
         }
     }
@@ -520,6 +507,7 @@ impl Ready {
     fn run_cpu(&self, rgb: &[f32], w: usize, h: usize) -> Vec<f32> {
         match self {
             Ready::Compact(n) => n.run(rgb, w, h),
+            Ready::Nerve(n) => n.run(rgb, w, h),
             Ready::Rrdb(n) => n.run(rgb, w, h),
         }
     }
@@ -527,14 +515,15 @@ impl Ready {
 
 // ----- upscaling ----------------------------------------------------------------
 
-/// Enlarge by the model's own scale (see `Model::scale`). `noise` 0 keeps
-/// the photo's noise and 1 removes it; only the Fast model uses it. Alpha is
-/// enlarged separately.
-pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<DynamicImage, String> {
+/// Enlarge by the model's own scale (see `Model::scale`). `strength` 1 gives
+/// the model's result; lower values blend it with a plain Lanczos3
+/// enlargement, keeping more of the photo as it was. Alpha is enlarged
+/// separately.
+pub fn upscale(image: &DynamicImage, model: Model, strength: f32) -> Result<DynamicImage, String> {
     if !installed(model) {
         return Err(not_installed(model));
     }
-    let net = ready(model, noise)?;
+    let net = ready(model)?;
     let (w, h) = (image.width() as usize, image.height() as usize);
     let src = image.to_rgb32f();
     let s = net.scale();
@@ -578,9 +567,31 @@ pub fn upscale(image: &DynamicImage, model: Model, noise: f32) -> Result<Dynamic
         }
     };
     let (ow, oh) = (w * s, h * s);
-    let rgb = ImageBuffer::<Rgb<f32>, _>::from_raw(ow as u32, oh as u32, out)
+    let mut rgb = ImageBuffer::<Rgb<f32>, _>::from_raw(ow as u32, oh as u32, out)
         .ok_or("internal size error")?;
+    let strength = strength.clamp(0.0, 1.0);
+    if strength < 1.0 {
+        let plain = crate::resize::resize_with(
+            &DynamicImage::ImageRgb32F(src),
+            ow as u32,
+            oh as u32,
+            crate::resize::FilterType::Lanczos3,
+        )
+        .into_rgb32f();
+        blend(&mut rgb, &plain, strength);
+    }
     finish(image, DynamicImage::ImageRgb32F(rgb))
+}
+
+/// `strength * ai + (1 - strength) * plain`, in place.
+fn blend(ai: &mut [f32], plain: &[f32], strength: f32) {
+    ai.par_chunks_mut(1 << 14)
+        .zip(plain.par_chunks(1 << 14))
+        .for_each(|(a, p)| {
+            for (a, p) in a.iter_mut().zip(p) {
+                *a = (strength * *a + (1.0 - strength) * p).clamp(0.0, 1.0);
+            }
+        });
 }
 
 /// Most cores the processor path uses. More rarely helps: on chips with
@@ -713,7 +724,7 @@ fn tiled(
     let mut out = vec![0f32; ow * oh * 3];
     // A large model's tile needs about 300 MB while it runs, so only two run
     // at once; each tile already uses every AI thread.
-    let at_once = if model == Model::Fast { usize::MAX } else { 2 };
+    let at_once = if model == Model::Quick { usize::MAX } else { 2 };
     for chunk in list.chunks(at_once.min(list.len().max(1))) {
         let done: Vec<Vec<f32>> = chunk.par_iter().map(one).collect();
         for (t, big) in chunk.iter().zip(done) {

@@ -15,6 +15,7 @@ use wgpu::util::DeviceExt;
 
 use super::compact;
 use super::conv::{Act, Conv};
+use super::nerve;
 use super::rrdb;
 use super::{AdapterEntry, Compute, Ready, crop, place, tiles};
 
@@ -330,6 +331,11 @@ struct GpuConv {
 #[allow(clippy::large_enum_variant)] // one per process, kept in an Arc
 enum GpuNet {
     Compact(Vec<GpuConv>),
+    Nerve {
+        stem: GpuConv,
+        blocks: Vec<[GpuConv; 2]>,
+        head: GpuConv,
+    },
     Rrdb {
         first: GpuConv,
         blocks: Vec<[[GpuConv; 5]; 3]>,
@@ -382,6 +388,15 @@ fn upload_net(g: &Gpu, net: &Ready) -> GpuNet {
                 .map(|(j, c)| upload(g, c, n.prelu.get(j).map(|s| s.as_slice())))
                 .collect(),
         ),
+        Ready::Nerve(n) => GpuNet::Nerve {
+            stem: upload(g, &n.stem, None),
+            blocks: n
+                .blocks
+                .iter()
+                .map(|b| b.each_ref().map(|c| upload(g, c, None)))
+                .collect(),
+            head: upload(g, &n.head, None),
+        },
         Ready::Rrdb(n) => {
             let p = n.parts();
             let up = |c: &Conv| upload(g, c, None);
@@ -406,6 +421,7 @@ fn upload_net(g: &Gpu, net: &Ready) -> GpuNet {
 fn net_on_gpu(g: &Gpu, net: &Ready) -> Arc<GpuNet> {
     let same = |a: &Ready| match (a, net) {
         (Ready::Compact(a), Ready::Compact(b)) => Arc::ptr_eq(a, b),
+        (Ready::Nerve(a), Ready::Nerve(b)) => Arc::ptr_eq(a, b),
         (Ready::Rrdb(a), Ready::Rrdb(b)) => Arc::ptr_eq(a, b),
         _ => false,
     };
@@ -463,6 +479,19 @@ impl Layout {
                 let n = px(pw, ph);
                 l.input = take(n * 3);
                 l.a = take(n * 64);
+                l.b = take(n * 64);
+                l.out_len = n * 48;
+                l.out = take(l.out_len);
+            }
+            GpuNet::Nerve { .. } => {
+                // The input is the 27-channel neighbourhood map (see
+                // `nerve::expand`); a and b hold the trunk's two halves,
+                // start the 5x5 layer's output, tmp each block's middle.
+                let n = px(pw, ph);
+                l.input = take(n * 27);
+                l.start = take(n * 64);
+                l.a = take(n * 64);
+                l.tmp = take(n * 64);
                 l.b = take(n * 64);
                 l.out_len = n * 48;
                 l.out = take(l.out_len);
@@ -554,6 +583,29 @@ fn ops<'a>(net: &'a GpuNet, l: &Layout, pw: usize, ph: usize) -> Vec<Op<'a>> {
                 v.push(conv(c, act, g, src, stride, dst, c.cout));
                 (src, stride) = (dst, c.cout);
             }
+        }
+        GpuNet::Nerve { stem, blocks, head } => {
+            let g = (pw, ph);
+            let mix = |dst, src, a, b| Op::Mix {
+                w: pw,
+                h: ph,
+                c: 64,
+                dst,
+                dst_stride: 64,
+                src,
+                src_stride: 64,
+                a,
+                b,
+            };
+            v.push(conv(stem, Act::None, g, l.input, 27, l.start, 64));
+            v.push(mix(l.a, l.start, 0.0, 1.0));
+            for [c1, c2] in blocks {
+                v.push(conv(c1, nerve::RELU, g, l.a, 64, l.tmp, 64));
+                v.push(conv(c2, Act::None, g, l.tmp, 64, l.b, 64));
+                v.push(mix(l.a, l.b, 1.0, 1.0));
+            }
+            v.push(mix(l.a, l.start, 1.0, 1.0));
+            v.push(conv(head, Act::None, g, l.a, 64, l.out, 48));
         }
         GpuNet::Rrdb {
             first,
@@ -706,7 +758,7 @@ pub(super) fn upscale(
     let gnet = net_on_gpu(g, net);
     let fold = match &*gnet {
         GpuNet::Rrdb { fold, .. } => *fold,
-        GpuNet::Compact(_) => 1,
+        GpuNet::Compact(_) | GpuNet::Nerve { .. } => 1,
     };
     // The largest tile whose maps fit in one binding, at least the CPU's.
     let cap = g.max_binding.min(ARENA_CAP);
@@ -831,7 +883,11 @@ fn run_tile(
         GpuNet::Rrdb { fold: 2, .. } => (rrdb::unfold(rgb, pw, ph, 2), pw / 2, ph / 2, 12),
         _ => (rgb.to_vec(), pw, ph, 3),
     };
-    let padded = super::conv::pad(&input, super::conv::Geo { w: iw, h: ih }, ic);
+    let padded = match net {
+        // Already padded, with a border that holds real neighbours.
+        GpuNet::Nerve { .. } => nerve::expand(rgb, pw, ph),
+        _ => super::conv::pad(&input, super::conv::Geo { w: iw, h: ih }, ic),
+    };
 
     let list = ops(net, &l, pw, ph);
     let mut block = Vec::with_capacity(list.len() * PARAM_STRIDE as usize);
@@ -954,6 +1010,7 @@ fn run_tile(
 
     Some(match net {
         GpuNet::Compact(_) => compact::shuffle(&data, rgb, pw, ph),
+        GpuNet::Nerve { .. } => nerve::shuffle(&data, rgb, pw, ph),
         GpuNet::Rrdb { .. } => {
             let (ow, oh) = (pw * 4 / fold_of(net), ph * 4 / fold_of(net));
             let wp = ow + 2;
@@ -971,7 +1028,7 @@ fn run_tile(
 fn fold_of(net: &GpuNet) -> usize {
     match net {
         GpuNet::Rrdb { fold, .. } => *fold,
-        GpuNet::Compact(_) => 1,
+        GpuNet::Compact(_) | GpuNet::Nerve { .. } => 1,
     }
 }
 

@@ -42,13 +42,14 @@ CONVERT OPTIONS:
         --upscale            Allow --resize to enlarge small images
         --scale N            Enlarge 1x, 2x, 3x or 4x (Lanczos3), for old or
                              small photos; not with --resize
-        --ai                 Enlarge with an AI model (Real-ESRGAN) instead
+        --ai                 Enlarge with an AI model instead
                              of Lanczos3: sharper, real-looking detail, but
                              slow. Uses the graphics card when it can.
-        --ai-model MODEL     fast (default), best, best-2x, faithful or
-                             drawings; see chitra-cli ai-model list.
+        --ai-model MODEL     natural (default), quick, best, best-2x, faithful
+                             or drawings; see chitra-cli ai-model list.
                              Download first: chitra-cli ai-model download MODEL
-        --ai-noise N         AI noise removal 0-100 (default 50; fast only)
+        --ai-strength N      How much of the AI result to use, 0-100 (default
+                             100); lower keeps more of the photo as it was
         --denoise N          Reduce grain and JPEG colour blotches first,
                              0-100 (try 30)
         --sharpen PERCENT    Sharpen by this amount, 0-300 (try 80)
@@ -126,7 +127,7 @@ fn parse_convert(
     let mut threshold: Option<f32> = None;
     let mut denoise: Option<f32> = None;
     let mut ai = false;
-    let mut ai_noise: Option<f32> = None;
+    let mut ai_strength: Option<f32> = None;
     let mut ai_model: Option<chitra::ai::Model> = None;
 
     while let Some(arg) = parser.next()? {
@@ -180,15 +181,17 @@ fn parse_convert(
             Long("ai-model") => {
                 let v = parser.value()?.string()?;
                 ai_model = Some(chitra::ai::Model::from_id(&v).ok_or_else(|| {
-                    format!("unknown --ai-model '{v}' (fast, best, best-2x, faithful or drawings)")
+                    format!(
+                        "unknown --ai-model '{v}' (natural, quick, best, best-2x, faithful or drawings)"
+                    )
                 })?);
             }
-            Long("ai-noise") => {
+            Long("ai-strength") => {
                 let n: f32 = parser.value()?.parse()?;
                 if !(0.0..=100.0).contains(&n) {
-                    return Err("--ai-noise must be between 0 and 100".into());
+                    return Err("--ai-strength must be between 0 and 100".into());
                 }
-                ai_noise = Some(n / 100.0);
+                ai_strength = Some(n / 100.0);
             }
             Long("denoise") => {
                 let d: f32 = parser.value()?.parse()?;
@@ -240,7 +243,7 @@ fn parse_convert(
         || denoise.is_some()
         || ai
         || ai_model.is_some()
-        || ai_noise.is_some()
+        || ai_strength.is_some()
     {
         if opts.resize.is_some() {
             return Err("use either --resize or --scale/--sharpen, not both".into());
@@ -254,12 +257,12 @@ fn parse_convert(
             e.threshold = t;
         }
         e.denoise = denoise.unwrap_or(0.0);
-        e.ai = ai || ai_noise.is_some() || ai_model.is_some();
+        e.ai = ai || ai_strength.is_some() || ai_model.is_some();
         if let Some(m) = ai_model {
             e.ai_model = m;
         }
-        if let Some(n) = ai_noise {
-            e.ai_noise = n;
+        if let Some(n) = ai_strength {
+            e.ai_strength = n;
         }
         if e.ai && scale.is_none() {
             let s = e.ai_model.scale();
@@ -675,14 +678,14 @@ pub fn run_ai_model(args: Vec<OsString>) -> ExitCode {
                     Some(m) => models.push(m),
                     None => {
                         eprintln!(
-                            "error: unknown model '{n}' (fast, best, best-2x, faithful, drawings or all)"
+                            "error: unknown model '{n}' (natural, quick, best, best-2x, faithful, drawings or all)"
                         );
                         return ExitCode::from(2);
                     }
                 }
             }
             if models.is_empty() {
-                models.push(Model::Fast);
+                models.push(Model::Natural);
             }
             for m in models {
                 println!(
@@ -701,7 +704,7 @@ pub fn run_ai_model(args: Vec<OsString>) -> ExitCode {
         "import" => {
             let files: Vec<PathBuf> = args.map(PathBuf::from).collect();
             if files.is_empty() {
-                eprintln!("error: give the downloaded .pth files");
+                eprintln!("error: give the downloaded model files");
                 return ExitCode::from(2);
             }
             match ai::import(&files) {
