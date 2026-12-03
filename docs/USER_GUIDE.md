@@ -297,6 +297,8 @@ or ONNX runtime needed. Pick one under **AI model**:
 | **Natural** | 7 MB | More natural skin and texture than Fast; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE), fidelity version) |
 | **Quick** | 1 MB | Quickest; for photos in good condition ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
 | **Best** | 33 MB | Most detail without invented texture; much slower ([4xNomos8kSC](https://huggingface.co/Phips/4xNomos8kSC)) |
+| **Faces** | 154 MB | Portraits: sharp eyes, lashes and lips, adding some detail that was not in the photo; very slow, so best for small photos ([4xFaceUpDAT](https://huggingface.co/Phips/4xFaceUpDAT)) |
+| **Faces (faithful)** | 154 MB | Portraits, staying closer to the photo; very slow ([4xFFHQDAT](https://huggingface.co/Phips/4xFFHQDAT)) |
 | **Best 2x** | 67 MB | Real-ESRGAN's full model trained for 2x |
 | **Faithful** | 67 MB | Real-ESRGAN before its sharpening training: invents the least texture; softer |
 | **Drawings** | 18 MB | Drawings, cartoons and anime: clean lines and flat colour (Real-ESRGAN) |
@@ -318,8 +320,13 @@ Each model works at its own size (4x, or 2x for Best 2x) and the result is
 then resized to the size you chose. On the processor the AI is much slower
 than Classic: on a 4-core processor a 1600 x 1200 photo at 4x takes about
 25 seconds with Fast, 40 with Natural and 14 with Quick, and the Best,
-Faithful and Best 2x models take ten to twenty times longer than Natural, so use them on a graphics
-card or for small photos. The
+Faithful and Best 2x models take ten to twenty times longer than Natural,
+so use them on a graphics card or for small photos. The two Faces models
+are slower still: about ten minutes per megapixel of the original on four
+processor cores, much less on a graphics card. To save time, zoom the
+preview in on the face and click **Use the part in view**: the Faces model
+then runs only there (outlined), the rest of the photo uses Fast, and the
+two are blended at the edges. The
 preview shows a smaller area for AI, and the window says whether the graphics
 card or the processor was used. Files are named `{name}_2x_ai` and so on.
 

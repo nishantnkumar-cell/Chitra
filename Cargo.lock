@@ -767,9 +767,10 @@ dependencies = [
 
 [[package]]
 name = "chitra"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "arboard",
+ "chitra-nn",
  "eframe",
  "fast_image_resize",
  "gstreamer",
@@ -784,7 +785,6 @@ dependencies = [
  "md-5",
  "moxcms 0.9.2",
  "natord",
- "ndarray",
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-core-foundation",
@@ -808,6 +808,14 @@ dependencies = [
  "zenwebp",
  "zune-core",
  "zune-jpegxl",
+]
+
+[[package]]
+name = "chitra-nn"
+version = "0.7.0"
+dependencies = [
+ "ndarray",
+ "rayon",
 ]
 
 [[package]]
@@ -3383,9 +3391,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"

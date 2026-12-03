@@ -16,7 +16,7 @@ pub mod folder;
 pub mod format;
 #[doc(hidden)]
 pub mod fuzzing;
-pub mod json;
+pub use chitra_nn::json;
 pub mod metadata;
 pub mod net;
 pub mod passport;

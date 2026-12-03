@@ -7,23 +7,19 @@
 //! into the config folder, or picked by hand, and only ever accepted when its
 //! SHA-256 matches the published file. The networks run in plain Rust, on
 //! the graphics card when one is available (see `gpu`) and otherwise on the
-//! processor, where the convolutions are matrix products (`conv`). The photo
+//! processor, where the convolutions are matrix products (`chitra_nn::conv`). The photo
 //! is processed in overlapping tiles.
 
-mod compact;
-mod conv;
 #[cfg(feature = "gpu")]
 mod gpu;
-mod nerve;
-mod pth;
-mod rrdb;
-mod sha;
+
+use chitra_nn::{compact, dat, nerve, pth, rrdb, sha};
 
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
+use image::{DynamicImage, ImageBuffer, Rgb, Rgb32FImage, Rgba};
 use rayon::prelude::*;
 
 pub use sha::{file_sha256, sha256_hex};
@@ -71,6 +67,20 @@ pub const NOMOS8K_SC: ModelFile = ModelFile {
     bytes: 33_467_822,
 };
 
+pub const FACEUP: ModelFile = ModelFile {
+    name: "4xFaceUpDAT.safetensors",
+    url: "https://huggingface.co/Phips/4xFaceUpDAT/resolve/main/4xFaceUpDAT.safetensors",
+    sha256: "1b2b269509ca58b99c282a4158fb05e58dfa87bb3453f00c0ad178c762c04c5a",
+    bytes: 154_152_604,
+};
+
+pub const FFHQ: ModelFile = ModelFile {
+    name: "4xFFHQDAT.safetensors",
+    url: "https://huggingface.co/Phips/4xFFHQDAT/resolve/main/4xFFHQDAT.safetensors",
+    sha256: "fa91faa8c1f72c32646d71abf51e952c81b4984948e89e6e5a8c40822a6cf3cc",
+    bytes: 154_152_604,
+};
+
 pub const X2PLUS: ModelFile = ModelFile {
     name: "RealESRGAN_x2plus.pth",
     url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
@@ -93,7 +103,9 @@ pub const ANIME: ModelFile = ModelFile {
 };
 
 /// Every file any model uses, for recognising hand-downloaded copies.
-const ALL_FILES: [&ModelFile; 8] = [
+const ALL_FILES: [&ModelFile; 10] = [
+    &FACEUP,
+    &FFHQ,
     &GENERAL,
     &WEAK_DENOISE,
     &NERVE,
@@ -119,6 +131,12 @@ pub enum Model {
     /// 4xNomos8kSC: the full ESRGAN network trained on Nomos8k, most detail
     /// without invented texture. Much slower.
     Best,
+    /// 4xFaceUpDAT: a transformer trained on faces; sharp eyes, lashes and
+    /// lips, adding some detail that was not in the photo. Very slow.
+    FacesSharp,
+    /// 4xFFHQDAT: the same network trained on FFHQ faces; stays closer to
+    /// the photo. Very slow.
+    FacesFaithful,
     /// RealESRGAN_x2plus: the full Real-ESRGAN model trained for 2x.
     Best2x,
     /// RealESRNet_x4plus: Real-ESRGAN before its sharpening (GAN) training,
@@ -130,11 +148,13 @@ pub enum Model {
 }
 
 impl Model {
-    pub const ALL: [Model; 7] = [
+    pub const ALL: [Model; 9] = [
         Model::Fast,
         Model::Natural,
         Model::Quick,
         Model::Best,
+        Model::FacesSharp,
+        Model::FacesFaithful,
         Model::Best2x,
         Model::Faithful,
         Model::Drawings,
@@ -147,6 +167,8 @@ impl Model {
             Model::Natural => "natural",
             Model::Quick => "quick",
             Model::Best => "best",
+            Model::FacesSharp => "faces",
+            Model::FacesFaithful => "faces-faithful",
             Model::Best2x => "best-2x",
             Model::Faithful => "faithful",
             Model::Drawings => "drawings",
@@ -163,6 +185,8 @@ impl Model {
             Model::Natural => "Natural",
             Model::Quick => "Quick",
             Model::Best => "Best",
+            Model::FacesSharp => "Faces",
+            Model::FacesFaithful => "Faces (faithful)",
             Model::Best2x => "Best 2x",
             Model::Faithful => "Faithful",
             Model::Drawings => "Drawings",
@@ -175,6 +199,10 @@ impl Model {
             Model::Natural => "Natural skin and texture; cleans up JPEG damage and old photos.",
             Model::Quick => "Quickest; for photos in good condition.",
             Model::Best => "Most detail without invented texture. Much slower.",
+            Model::FacesSharp => {
+                "Portraits: sharp eyes, lashes and lips; adds some detail. Very slow."
+            }
+            Model::FacesFaithful => "Portraits, staying closer to the photo. Very slow.",
             Model::Best2x => "A full model trained for 2x: quicker than Best for 2x results.",
             Model::Faithful => "Invents less texture; softer, closer to the photo.",
             Model::Drawings => "For drawings, cartoons and anime: clean lines and flat colour.",
@@ -188,11 +216,18 @@ impl Model {
             Model::Natural => "NERVE by Philip Hofmann (Apache-2.0)",
             Model::Quick => "4xLSDIRCompactC3 by Philip Hofmann (CC BY 4.0)",
             Model::Best => "4xNomos8kSC by Philip Hofmann (CC BY 4.0)",
+            Model::FacesSharp => "4xFaceUpDAT by Philip Hofmann (CC BY 4.0)",
+            Model::FacesFaithful => "4xFFHQDAT by Philip Hofmann (CC BY 4.0)",
             _ => "Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause)",
         }
     }
 
     /// How much the model enlarges; other sizes are resampled from it.
+    /// The slow face models, which can be limited to a face area.
+    pub fn is_face(self) -> bool {
+        matches!(self, Model::FacesSharp | Model::FacesFaithful)
+    }
+
     pub fn scale(self) -> u32 {
         match self {
             Model::Best2x => 2,
@@ -206,6 +241,8 @@ impl Model {
             Model::Natural => &[&NERVE],
             Model::Quick => &[&LSDIR_C3],
             Model::Best => &[&NOMOS8K_SC],
+            Model::FacesSharp => &[&FACEUP],
+            Model::FacesFaithful => &[&FFHQ],
             Model::Best2x => &[&X2PLUS],
             Model::Faithful => &[&NET_X4PLUS],
             Model::Drawings => &[&ANIME],
@@ -223,6 +260,9 @@ impl Model {
         match self {
             Model::Quick | Model::Fast => (256, 20),
             Model::Natural => (320, 24),
+            // DAT pads to 32-token windows and attends across the whole
+            // tile, so tiles are large with a wide overlap.
+            Model::FacesSharp | Model::FacesFaithful => (160, 32),
             _ => (128, 20),
         }
     }
@@ -462,6 +502,7 @@ static LAST_DEVICE: Mutex<String> = Mutex::new(String::new());
 #[derive(Clone)]
 enum Ready {
     Compact(Arc<compact::Net>),
+    Dat(Arc<dat::Net>),
     Nerve(Arc<nerve::Net>),
     Rrdb(Arc<rrdb::Net>),
 }
@@ -499,6 +540,7 @@ fn load(model: Model) -> Result<Ready, String> {
     let w = pth::Weights::parse(file.name, &bytes)?;
     Ok(match model {
         Model::Natural => Ready::Nerve(Arc::new(nerve::Net::load(&w)?)),
+        Model::FacesSharp | Model::FacesFaithful => Ready::Dat(Arc::new(dat::Net::load(&w)?)),
         Model::Quick => Ready::Compact(Arc::new(compact::Net::load(&w)?)),
         Model::Fast => {
             let twin = model.files()[1];
@@ -534,7 +576,7 @@ fn ready(model: Model) -> Result<Ready, String> {
 impl Ready {
     fn scale(&self) -> usize {
         match self {
-            Ready::Compact(_) | Ready::Nerve(_) => 4,
+            Ready::Compact(_) | Ready::Nerve(_) | Ready::Dat(_) => 4,
             Ready::Rrdb(n) => n.scale(),
         }
     }
@@ -544,6 +586,7 @@ impl Ready {
         match self {
             Ready::Compact(n) => n.run(rgb, w, h),
             Ready::Nerve(n) => n.run(rgb, w, h),
+            Ready::Dat(n) => n.run(rgb, w, h),
             Ready::Rrdb(n) => n.run(rgb, w, h),
         }
     }
@@ -556,12 +599,102 @@ impl Ready {
 /// enlargement, keeping more of the photo as it was. Alpha is enlarged
 /// separately.
 pub fn upscale(image: &DynamicImage, model: Model, strength: f32) -> Result<DynamicImage, String> {
+    let rgb = enlarge(image.to_rgb32f(), model, strength)?;
+    finish(image, DynamicImage::ImageRgb32F(rgb))
+}
+
+/// Enlarge with `model` only inside `area` (x, y, width, height in `image`
+/// pixels), for the slow face models: the rest of the photo is enlarged with
+/// Fast (or Lanczos3 when Fast is not installed), and the two are blended
+/// across a margin around the area so no edge shows.
+pub fn upscale_area(
+    image: &DynamicImage,
+    model: Model,
+    area: (u32, u32, u32, u32),
+    strength: f32,
+) -> Result<DynamicImage, String> {
+    if !installed(model) {
+        return Err(not_installed(model));
+    }
+    let (w, h) = (image.width(), image.height());
+    let s = model.scale();
+    // The area, clipped to the photo.
+    let (ax, ay) = (area.0.min(w), area.1.min(h));
+    let (ax1, ay1) = (
+        area.0.saturating_add(area.2).min(w),
+        area.1.saturating_add(area.3).min(h),
+    );
+    let src = image.to_rgb32f();
+    let rest = if Model::Fast.scale() == s && installed(Model::Fast) {
+        enlarge(src.clone(), Model::Fast, strength)?
+    } else {
+        crate::resize::resize_with(
+            &DynamicImage::ImageRgb32F(src.clone()),
+            w * s,
+            h * s,
+            crate::resize::FilterType::Lanczos3,
+        )
+        .into_rgb32f()
+    };
+    if ax1 <= ax || ay1 <= ay {
+        return finish(image, DynamicImage::ImageRgb32F(rest));
+    }
+    // The area with room around it: the model sees what is next to the
+    // edges, and the blend has somewhere to go.
+    let reach = AREA_FEATHER + AREA_CONTEXT;
+    let (x0, y0) = (ax.saturating_sub(reach), ay.saturating_sub(reach));
+    let (x1, y1) = ((ax1 + reach).min(w), (ay1 + reach).min(h));
+    let crop = image::imageops::crop_imm(&src, x0, y0, x1 - x0, y1 - y0).to_image();
+    let face = enlarge(crop, model, strength)?;
+    let mut out = rest;
+    let fw = face.width();
+    // How much of the face result to use along one axis at output pixel
+    // `v`: all of it inside the area, fading out across the feather.
+    let weight = |v: u32, lo: u32, hi: u32| {
+        let u = (v as f32 + 0.5) / s as f32;
+        let d = (lo as f32 - u).max(u - hi as f32).max(0.0) / AREA_FEATHER as f32;
+        let t = (1.0 - d).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let row = (w * s * 3) as usize;
+    out.par_chunks_mut(row)
+        .enumerate()
+        .skip((y0 * s) as usize)
+        .take(((y1 - y0) * s) as usize)
+        .for_each(|(oy, line)| {
+            let wy = weight(oy as u32, ay, ay1);
+            if wy == 0.0 {
+                return;
+            }
+            let fy = oy as u32 - y0 * s;
+            for fx in 0..fw {
+                let ox = x0 * s + fx;
+                let k = wy * weight(ox, ax, ax1);
+                if k == 0.0 {
+                    continue;
+                }
+                let f = face.get_pixel(fx, fy).0;
+                let o = &mut line[(ox * 3) as usize..][..3];
+                for c in 0..3 {
+                    o[c] += k * (f[c] - o[c]);
+                }
+            }
+        });
+    finish(image, DynamicImage::ImageRgb32F(out))
+}
+
+/// Input pixels over which a face area fades into the rest.
+const AREA_FEATHER: u32 = 12;
+/// Further input pixels the face model sees around the area.
+const AREA_CONTEXT: u32 = 16;
+
+/// Enlarge RGB with `model`, `strength` of the way from Lanczos3.
+fn enlarge(src: Rgb32FImage, model: Model, strength: f32) -> Result<Rgb32FImage, String> {
     if !installed(model) {
         return Err(not_installed(model));
     }
     let net = ready(model)?;
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    let src = image.to_rgb32f();
+    let (w, h) = (src.width() as usize, src.height() as usize);
     let s = net.scale();
     let (tile, pad) = tile_override().unwrap_or(model.tiling());
 
@@ -616,7 +749,7 @@ pub fn upscale(image: &DynamicImage, model: Model, strength: f32) -> Result<Dyna
         .into_rgb32f();
         blend(&mut rgb, &plain, strength);
     }
-    finish(image, DynamicImage::ImageRgb32F(rgb))
+    Ok(rgb)
 }
 
 /// `strength * ai + (1 - strength) * plain`, in place.
@@ -760,10 +893,11 @@ fn tiled(
     let mut out = vec![0f32; ow * oh * 3];
     // A large model's tile needs about 300 MB while it runs, so only two run
     // at once; each tile already uses every AI thread.
-    let at_once = if matches!(model, Model::Quick | Model::Fast) {
-        usize::MAX
-    } else {
-        2
+    // The face models need about half a gigabyte per tile; one at a time.
+    let at_once = match model {
+        Model::Quick | Model::Fast => usize::MAX,
+        Model::FacesSharp | Model::FacesFaithful => 1,
+        _ => 2,
     };
     for chunk in list.chunks(at_once.min(list.len().max(1))) {
         let done: Vec<Vec<f32>> = chunk.par_iter().map(one).collect();

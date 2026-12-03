@@ -11,12 +11,12 @@
 
 use rayon::prelude::*;
 
-use super::conv::{Act, Conv, Geo, conv3x3};
-use super::pth::Weights;
+use crate::conv::{Act, Conv, Geo, conv3x3};
+use crate::pth::Weights;
 
-pub(super) const RELU: Act<'static> = Act::Leaky(0.0);
+pub const RELU: Act<'static> = Act::Leaky(0.0);
 
-pub(super) struct Net {
+pub struct Net {
     /// The 5x5 first layer as 3x3 over `expand`'s 27 channels.
     pub stem: Conv,
     pub blocks: Vec<[Conv; 2]>,
@@ -97,7 +97,7 @@ fn add_into(dst: &mut [f32], src: &[f32]) {
 /// The padded 27-channel map of 3x3 RGB neighbourhoods, including its
 /// border ring (the 3x3 convolution reads the ring as real data here).
 /// Pixels outside the tile count as zero, like the network's own padding.
-pub(super) fn expand(rgb: &[f32], w: usize, h: usize) -> Vec<f32> {
+pub fn expand(rgb: &[f32], w: usize, h: usize) -> Vec<f32> {
     let wp = w + 2;
     let mut out = vec![0f32; wp * (h + 2) * 27];
     out.par_chunks_mut(wp * 27)
@@ -130,7 +130,7 @@ fn cubic(t: f32) -> [f32; 4] {
 /// The last layer's 48 channels (padded) to the 4x image: pixel shuffle
 /// (channel c * 16 + i * 4 + j goes to sub-pixel (j, i) of colour c) plus the
 /// bicubic 4x enlargement of the input (as `F.interpolate(..., "bicubic")`).
-pub(super) fn shuffle(cur: &[f32], rgb: &[f32], w: usize, h: usize) -> Vec<f32> {
+pub fn shuffle(cur: &[f32], rgb: &[f32], w: usize, h: usize) -> Vec<f32> {
     let (wp, ow, oh) = (w + 2, w * 4, h * 4);
     // Each output column's four source columns and weights (the same for rows).
     let taps = |n: usize, o: usize| -> ([usize; 4], [f32; 4]) {

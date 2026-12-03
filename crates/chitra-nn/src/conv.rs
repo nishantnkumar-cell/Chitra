@@ -19,11 +19,11 @@ use rayon::prelude::*;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
-use super::pth::Weights;
+use crate::pth::Weights;
 
 /// One 3x3 convolution with padding 1.
 #[derive(Clone)]
-pub(super) struct Conv {
+pub struct Conv {
     pub cin: usize,
     pub cout: usize,
     /// `w[k]` is a row-major `cin x cout` matrix for kernel position `k`.
@@ -95,7 +95,7 @@ impl Conv {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Act<'a> {
+pub enum Act<'a> {
     None,
     /// PReLU with one slope per output channel.
     PRelu(&'a [f32]),
@@ -104,7 +104,7 @@ pub(super) enum Act<'a> {
 
 /// Size of a feature map without its border.
 #[derive(Clone, Copy)]
-pub(super) struct Geo {
+pub struct Geo {
     pub w: usize,
     pub h: usize,
 }
@@ -127,7 +127,7 @@ const STRIP_PIXELS: usize = 1024;
 ///
 /// The image is split into strips of whole row pairs, worked on in parallel,
 /// so a single tile keeps every core busy.
-pub(super) fn conv3x3(src: &[f32], stride: usize, g: Geo, conv: &Conv, act: Act) -> Vec<f32> {
+pub fn conv3x3(src: &[f32], stride: usize, g: Geo, conv: &Conv, act: Act) -> Vec<f32> {
     let (cout, wp, hp) = (conv.cout, g.wp(), g.h + 2);
     let wt = conv.wino();
     let mut out = vec![0f32; hp * wp * cout];
@@ -324,7 +324,7 @@ fn activate(px: &mut [f32], cout: usize, act: Act) {
 }
 
 /// A padded buffer holding an unpadded `w x h` image of `c` channels.
-pub(super) fn pad(src: &[f32], g: Geo, c: usize) -> Vec<f32> {
+pub fn pad(src: &[f32], g: Geo, c: usize) -> Vec<f32> {
     let wp = g.wp();
     let mut out = vec![0f32; g.pixels() * c];
     for y in 0..g.h {
@@ -335,7 +335,7 @@ pub(super) fn pad(src: &[f32], g: Geo, c: usize) -> Vec<f32> {
 }
 
 /// Nearest-neighbour 2x of a padded buffer of `c` channels.
-pub(super) fn up2(src: &[f32], g: Geo, c: usize) -> Vec<f32> {
+pub fn up2(src: &[f32], g: Geo, c: usize) -> Vec<f32> {
     let big = Geo {
         w: g.w * 2,
         h: g.h * 2,
