@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "chitra"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "arboard",
  "chitra-nn",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "chitra-nn"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "ndarray",
  "rayon",
