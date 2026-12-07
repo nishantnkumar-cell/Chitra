@@ -311,16 +311,16 @@ use **Choose files…**.
   and fine detail closer to the photo when a model changes them too much.
 - **Sharpen** starts at 0% for AI, since the result is already sharp.
 
-Each model works at its own size (4x, or 2x for Best 2x) and the result is
-then resized to the size you chose. On the processor the AI is much slower
-than Classic: on a 4-core processor a 1600 x 1200 photo at 4x takes about
-25 seconds with Fast, 40 with Natural and 14 with Quick, and the Best,
-Faithful and Best 2x models take ten to twenty times longer than Natural,
-so use them on a graphics card or for small photos. The two Faces models
+Each model works at 4x and the result is then resized to the size you
+chose. On a graphics card a 1600 x 1200 photo at 4x takes a few seconds. On
+the processor the AI is much slower than Classic: on a 4-core processor that
+photo takes about 15 seconds with Quick and 22 with Natural, and Best takes
+ten to twenty times longer than Natural, so use it on a graphics card or for
+small photos. The two Faces models
 are slower still: about ten minutes per megapixel of the original on four
 processor cores, much less on a graphics card. To save time, zoom the
 preview in on the face and click **Use the part in view**: the Faces model
-then runs only there (outlined), the rest of the photo uses Fast, and the
+then runs only there (outlined), the rest of the photo uses Quick, and the
 two are blended at the edges. The
 preview shows a smaller area for AI, and the window says whether the graphics
 card or the processor was used. Files are named `{name}_2x_ai` and so on.

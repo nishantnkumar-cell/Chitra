@@ -115,9 +115,16 @@ fn gpu() -> Option<Arc<Gpu>> {
     g
 }
 
+/// Vulkan, DirectX 12 and Metal, or what `WGPU_BACKEND` names (for testing,
+/// say `WGPU_BACKEND=dx12`).
+fn backends() -> wgpu::Backends {
+    let all = wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL;
+    wgpu::Backends::from_env().map_or(all, |b| b & all)
+}
+
 fn instance() -> wgpu::Instance {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-    desc.backends = wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL;
+    desc.backends = backends();
     wgpu::Instance::new(desc)
 }
 
@@ -157,10 +164,7 @@ fn backend_rank(b: wgpu::Backend) -> u8 {
 
 /// Every adapter the system offers, with the one Automatic would use.
 pub(super) fn adapters() -> (Vec<AdapterEntry>, Option<String>) {
-    let list =
-        pollster::block_on(instance().enumerate_adapters(
-            wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL,
-        ));
+    let list = pollster::block_on(instance().enumerate_adapters(backends()));
     let mut out: Vec<AdapterEntry> = Vec::new();
     let mut best: Option<(u8, String)> = None;
     for a in &list {
@@ -187,9 +191,7 @@ pub(super) fn adapters() -> (Vec<AdapterEntry>, Option<String>) {
 
 async fn init(want: &Compute) -> Option<Gpu> {
     let instance = instance();
-    let all = instance
-        .enumerate_adapters(wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL)
-        .await;
+    let all = instance.enumerate_adapters(backends()).await;
     let allow_cpu = std::env::var_os("CHITRA_GPU_ALLOW_CPU").is_some();
     // The chosen card by name (Vulkan before DirectX 12 when it shows up in
     // both), or the best one by type.
