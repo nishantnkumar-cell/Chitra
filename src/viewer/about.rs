@@ -65,11 +65,6 @@ const CREDITS: &[(&str, &str, &str)] = &[
         "Apache-2.0, CC BY 4.0",
     ),
     (
-        "Real-ESRGAN models",
-        "AI upscaling (optional download)",
-        "BSD-3-Clause",
-    ),
-    (
         "System video decoders",
         "GStreamer (LGPL-2.1), Media Foundation or AVFoundation",
         "part of the system",

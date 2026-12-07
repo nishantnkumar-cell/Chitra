@@ -293,19 +293,14 @@ or ONNX runtime needed. Pick one under **AI model**:
 
 | Model | Download | Good for |
 |---|---|---|
-| **Fast** | 10 MB | The default: quick and clean, also on faces; skin can look a little smooth (Real-ESRGAN general-x4v3) |
-| **Natural** | 7 MB | More natural skin and texture than Fast; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE), fidelity version) |
-| **Quick** | 1 MB | Quickest; for photos in good condition ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
+| **Natural** | 7 MB | Natural skin and texture; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE), fidelity version) |
+| **Quick** | 1 MB | The default: quickest, with natural skin; a good all-rounder ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
 | **Best** | 33 MB | Most detail without invented texture; much slower ([4xNomos8kSC](https://huggingface.co/Phips/4xNomos8kSC)) |
 | **Faces** | 154 MB | Portraits: sharp eyes, lashes and lips, adding some detail that was not in the photo; very slow, so best for small photos ([4xFaceUpDAT](https://huggingface.co/Phips/4xFaceUpDAT)) |
 | **Faces (faithful)** | 154 MB | Portraits, staying closer to the photo; very slow ([4xFFHQDAT](https://huggingface.co/Phips/4xFFHQDAT)) |
-| **Best 2x** | 67 MB | Real-ESRGAN's full model trained for 2x |
-| **Faithful** | 67 MB | Real-ESRGAN before its sharpening training: invents the least texture; softer |
-| **Drawings** | 18 MB | Drawings, cartoons and anime: clean lines and flat colour (Real-ESRGAN) |
 
 No model is part of the Chitra download. The first time you pick one,
-**Download** fetches it (from Hugging Face, or the Real-ESRGAN releases on
-GitHub) into the Chitra settings folder (`%APPDATA%\Chitra\models`,
+**Download** fetches it (from Hugging Face) into the Chitra settings folder (`%APPDATA%\Chitra\models`,
 `~/Library/Application Support/Chitra/models` or `~/.config/Chitra/models`)
 and checks its SHA-256. Without internet access (the Flatpak has none),
 download the file yourself (`chitra-cli ai-model list` prints the links) and

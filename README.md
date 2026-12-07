@@ -256,7 +256,7 @@ Exit codes: 0 all converted, 1 some files failed (or none were found), 2 bad arg
 | `--sharpen-radius PX` | Sharpen radius in output pixels (default: by scale) |
 | `--sharpen-threshold N` | Sharpen brightness changes under N (0-255) less (default 3) |
 | `--ai` | Upscale with an optional AI model, on the graphics card when there is one |
-| `--ai-model MODEL` | `fast` (default), `natural`, `quick`, `best`, `faces`, `faces-faithful`, `best-2x`, `faithful` or `drawings`; download it first with `chitra-cli ai-model download MODEL` |
+| `--ai-model MODEL` | `quick` (default), `natural`, `best`, `faces` or `faces-faithful`; download it first with `chitra-cli ai-model download MODEL` |
 | `--ai-strength N` | How much of the AI result to use, 0-100 (default 100); lower keeps more of the photo as it was |
 | `--ai-area X,Y,W,H` | With `faces` or `faces-faithful`: run the model only on this part of the photo (the face) and Fast on the rest |
 | `-o, --out DIR` | Output folder (default: next to each input) |
@@ -314,19 +314,14 @@ or ONNX runtime needed. Pick one under **AI model**:
 
 | Model | Download | Good for |
 |---|---|---|
-| **Fast** | 10 MB | The default: quick and clean, also on faces; skin can look a little smooth (Real-ESRGAN general-x4v3) |
-| **Natural** | 7 MB | More natural skin and texture than Fast; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE), fidelity version) |
-| **Quick** | 1 MB | Quickest; for photos in good condition ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
+| **Natural** | 7 MB | Natural skin and texture; cleans up JPEG damage and old photos ([NERVE](https://huggingface.co/Phips/NERVE), fidelity version) |
+| **Quick** | 1 MB | The default: quickest, with natural skin; a good all-rounder ([4xLSDIRCompactC3](https://huggingface.co/Phips/4xLSDIRCompactC3)) |
 | **Best** | 33 MB | Most detail without invented texture; much slower ([4xNomos8kSC](https://huggingface.co/Phips/4xNomos8kSC)) |
 | **Faces** | 154 MB | Portraits: sharp eyes, lashes and lips, adding some detail that was not in the photo; very slow, so best for small photos ([4xFaceUpDAT](https://huggingface.co/Phips/4xFaceUpDAT)) |
 | **Faces (faithful)** | 154 MB | Portraits, staying closer to the photo; very slow ([4xFFHQDAT](https://huggingface.co/Phips/4xFFHQDAT)) |
-| **Best 2x** | 67 MB | Real-ESRGAN's full model trained for 2x |
-| **Faithful** | 67 MB | Real-ESRGAN before its sharpening training: invents the least texture; softer |
-| **Drawings** | 18 MB | Drawings, cartoons and anime: clean lines and flat colour (Real-ESRGAN) |
 
 No model is part of the Chitra download. The first time you pick one,
-**Download** fetches it (from Hugging Face, or the Real-ESRGAN releases on
-GitHub) into the Chitra settings folder (`%APPDATA%\Chitra\models`,
+**Download** fetches it (from Hugging Face) into the Chitra settings folder (`%APPDATA%\Chitra\models`,
 `~/Library/Application Support/Chitra/models` or `~/.config/Chitra/models`)
 and checks its SHA-256. Without internet access (the Flatpak has none),
 download the file yourself (`chitra-cli ai-model list` prints the links) and
@@ -436,8 +431,7 @@ yet, so macOS ARM builds need `--no-default-features`.
 The optional AI upscaling models are not included in Chitra; Chitra
 downloads them only when you ask. NERVE (Apache-2.0) and the
 4xLSDIRCompactC3, 4xNomos8kSC, 4xFaceUpDAT and 4xFFHQDAT models (CC BY 4.0)
-are by Philip Hofmann and come from his Hugging Face pages; the Real-ESRGAN models (by Xintao Wang and others) are
-BSD-3-Clause licensed and come from the Real-ESRGAN GitHub releases.
+are by Philip Hofmann and come from his Hugging Face pages.
 
 ## Memory safety
 

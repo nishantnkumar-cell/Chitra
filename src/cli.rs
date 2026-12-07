@@ -45,14 +45,14 @@ CONVERT OPTIONS:
         --ai                 Enlarge with an AI model instead
                              of Lanczos3: sharper, real-looking detail, but
                              slow. Uses the graphics card when it can.
-        --ai-model MODEL     fast (default), natural, quick, best, faces,
-                             faces-faithful, best-2x, faithful or drawings;
+        --ai-model MODEL     quick (default), natural, best, faces or
+                             faces-faithful;
                              see chitra-cli ai-model list.
                              Download first: chitra-cli ai-model download MODEL
         --ai-strength N      How much of the AI result to use, 0-100 (default
                              100); lower keeps more of the photo as it was
         --ai-area X,Y,W,H    With the faces models: run the model only on this
-                             part of the photo (say, the face) and Fast on the
+                             part of the photo (say, the face) and Quick on the
                              rest, blended at the edges; much quicker
         --denoise N          Reduce grain and JPEG colour blotches first,
                              0-100 (try 30)
@@ -187,7 +187,7 @@ fn parse_convert(
                 let v = parser.value()?.string()?;
                 ai_model = Some(chitra::ai::Model::from_id(&v).ok_or_else(|| {
                     format!(
-                        "unknown --ai-model '{v}' (fast, natural, quick, best, faces, faces-faithful, best-2x, faithful or drawings)"
+                        "unknown --ai-model '{v}' (quick, natural, best, faces or faces-faithful)"
                     )
                 })?);
             }
@@ -705,14 +705,14 @@ pub fn run_ai_model(args: Vec<OsString>) -> ExitCode {
                     Some(m) => models.push(m),
                     None => {
                         eprintln!(
-                            "error: unknown model '{n}' (fast, natural, quick, best, faces, faces-faithful, best-2x, faithful, drawings or all)"
+                            "error: unknown model '{n}' (quick, natural, best, faces, faces-faithful or all)"
                         );
                         return ExitCode::from(2);
                     }
                 }
             }
             if models.is_empty() {
-                models.push(Model::Fast);
+                models.push(Model::default());
             }
             for m in models {
                 println!(
