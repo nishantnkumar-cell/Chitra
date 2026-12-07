@@ -1,5 +1,6 @@
-//! Upscale and sharpen: optional noise reduction, a Lanczos3 enlargement by a
-//! whole factor (1x to 4x), then an unsharp mask on brightness only.
+//! Upscale and sharpen: optional noise reduction and brightening, a Lanczos3
+//! enlargement by a whole factor (1x to 4x), then an unsharp mask on
+//! brightness only.
 //!
 //! Sharpening the brightness (and adding the same change to red, green and
 //! blue) keeps colours from fringing, and the noise threshold leaves flat
@@ -29,6 +30,9 @@ pub struct EnhanceOptions {
     /// Noise reduction before enlarging, 0 (off) to 100; see `denoise`.
     /// Not used with `ai`, which removes noise itself.
     pub denoise: f32,
+    /// Brighten shadows and mid-tones, 0 (off) to 100; see `brighten`.
+    /// Classic method only.
+    pub brighten: f32,
     /// Enlarge with the AI model instead of Lanczos3; see `ai`.
     pub ai: bool,
     /// Which AI model.
@@ -50,6 +54,7 @@ impl EnhanceOptions {
             radius: default_radius(scale),
             threshold: 3.0,
             denoise: 0.0,
+            brighten: 0.0,
             ai: false,
             ai_model: crate::ai::Model::Fast,
             ai_strength: 1.0,
@@ -103,13 +108,17 @@ pub fn enhance(image: &DynamicImage, opts: &EnhanceOptions) -> Result<DynamicIma
         }
         return Ok(out);
     }
-    let clean;
-    let image = if opts.denoise > 0.0 {
-        clean = crate::denoise::denoise(image, opts.denoise);
-        &clean
-    } else {
-        image
-    };
+    let mut clean = None;
+    if opts.denoise > 0.0 {
+        clean = Some(crate::denoise::denoise(image, opts.denoise));
+    }
+    // Before enlarging: the same result, on fewer pixels.
+    if opts.brighten > 0.0 {
+        let mut img = clean.unwrap_or_else(|| image.clone());
+        brighten(&mut img, opts.brighten);
+        clean = Some(img);
+    }
+    let image = clean.as_ref().unwrap_or(image);
     let mut out = resize_with(image, w, h, FilterType::Lanczos3);
     if opts.sharpens() {
         sharpen(&mut out, opts.amount, opts.radius, opts.threshold);
@@ -154,11 +163,70 @@ pub fn enhance_region(
     Ok(big.crop_imm((x - x0) * s, (y - y0) * s, w * s, h * s))
 }
 
+/// The brightening curve for `amount` 0 to 100, on values 0 to 1:
+/// `x + s·x·(1 − x)`. Black and white stay put, so nothing clips; mid-grey
+/// rises from 50% to up to 75%; the slope is at most 2, so shadows lift
+/// without their noise jumping out the way a strong gamma would make it.
+pub fn brighten_curve(x: f32, amount: f32) -> f32 {
+    let s = (amount / 100.0).clamp(0.0, 1.0);
+    (x + s * x * (1.0 - x)).clamp(0.0, 1.0)
+}
+
+/// Brighten shadows and mid-tones of red, green and blue (alpha is kept).
+/// `amount` 0 (off) to 100.
+pub fn brighten(image: &mut DynamicImage, amount: f32) {
+    if amount <= 0.0 {
+        return;
+    }
+    fn table<T: Sample>(amount: f32, len: usize) -> Vec<T> {
+        let max = (len - 1) as f32;
+        (0..len)
+            .map(|i| T::put(brighten_curve(i as f32 / max, amount) * max))
+            .collect()
+    }
+    fn apply<T: Sample>(data: &mut [T], ch: usize, color: usize, lut: &[T]) {
+        data.par_chunks_mut(ch * 4096).for_each(|chunk| {
+            for px in chunk.chunks_exact_mut(ch) {
+                for c in px.iter_mut().take(color) {
+                    *c = lut[c.index()];
+                }
+            }
+        });
+    }
+    match image {
+        DynamicImage::ImageLuma8(b) => apply(b, 1, 1, &table::<u8>(amount, 256)),
+        DynamicImage::ImageLumaA8(b) => apply(b, 2, 1, &table::<u8>(amount, 256)),
+        DynamicImage::ImageRgb8(b) => apply(b, 3, 3, &table::<u8>(amount, 256)),
+        DynamicImage::ImageRgba8(b) => apply(b, 4, 3, &table::<u8>(amount, 256)),
+        DynamicImage::ImageLuma16(b) => apply(b, 1, 1, &table::<u16>(amount, 65536)),
+        DynamicImage::ImageLumaA16(b) => apply(b, 2, 1, &table::<u16>(amount, 65536)),
+        DynamicImage::ImageRgb16(b) => apply(b, 3, 3, &table::<u16>(amount, 65536)),
+        DynamicImage::ImageRgba16(b) => apply(b, 4, 3, &table::<u16>(amount, 65536)),
+        DynamicImage::ImageRgb32F(b) => b
+            .par_chunks_mut(3 * 4096)
+            .for_each(|c| c.iter_mut().for_each(|v| *v = brighten_curve(*v, amount))),
+        DynamicImage::ImageRgba32F(b) => b.par_chunks_mut(4 * 4096).for_each(|c| {
+            for px in c.chunks_exact_mut(4) {
+                for v in &mut px[..3] {
+                    *v = brighten_curve(*v, amount);
+                }
+            }
+        }),
+        other => {
+            let mut b = other.to_rgba16();
+            apply(&mut b, 4, 3, &table::<u16>(amount, 65536));
+            *other = DynamicImage::ImageRgba16(b);
+        }
+    }
+}
+
 /// Sample types the sharpener works on directly.
 trait Sample: Copy + Send + Sync {
     const MAX: f32;
     fn get(self) -> f32;
     fn put(v: f32) -> Self;
+    /// The sample as a table index.
+    fn index(self) -> usize;
 }
 
 impl Sample for u8 {
@@ -169,6 +237,9 @@ impl Sample for u8 {
     fn put(v: f32) -> Self {
         v.round().clamp(0.0, 255.0) as u8
     }
+    fn index(self) -> usize {
+        self as usize
+    }
 }
 
 impl Sample for u16 {
@@ -178,6 +249,9 @@ impl Sample for u16 {
     }
     fn put(v: f32) -> Self {
         v.round().clamp(0.0, 65535.0) as u16
+    }
+    fn index(self) -> usize {
+        self as usize
     }
 }
 
@@ -394,6 +468,38 @@ mod tests {
     }
 
     #[test]
+    fn brighten_lifts_mid_tones_and_keeps_black_white_and_alpha() {
+        let mut img = DynamicImage::ImageRgba8(image::RgbaImage::from_fn(3, 1, |x, _| {
+            image::Rgba([[0, 128, 255][x as usize], 64, 200, 90])
+        }));
+        brighten(&mut img, 100.0);
+        let px = img.to_rgba8();
+        assert_eq!(px.get_pixel(0, 0)[0], 0);
+        assert_eq!(px.get_pixel(2, 0)[0], 255);
+        assert!(px.get_pixel(1, 0)[0] > 180, "{}", px.get_pixel(1, 0)[0]);
+        assert!(px.pixels().all(|p| p[3] == 90));
+        // 0 does nothing; more brightens more, never darkens.
+        let mut same = img.clone();
+        brighten(&mut same, 0.0);
+        assert_eq!(same, img);
+        let mut prev = 0.0;
+        for a in [0.0, 25.0, 50.0, 100.0] {
+            let v = brighten_curve(0.3, a);
+            assert!(v >= prev && v >= 0.3);
+            prev = v;
+        }
+        // The curve never turns back down, so tones keep their order.
+        for i in 1..=100 {
+            let (a, b) = ((i - 1) as f32 / 100.0, i as f32 / 100.0);
+            assert!(brighten_curve(b, 100.0) >= brighten_curve(a, 100.0));
+        }
+        // 16-bit photos stay 16-bit.
+        let mut deep = DynamicImage::new_rgb16(4, 4);
+        brighten(&mut deep, 50.0);
+        assert_eq!(deep.color(), image::ColorType::Rgb16);
+    }
+
+    #[test]
     fn region_matches_full_image() {
         let src = DynamicImage::ImageRgb8(RgbImage::from_fn(64, 48, |x, y| {
             Rgb([
@@ -404,6 +510,7 @@ mod tests {
         }));
         let mut opts = EnhanceOptions::new(3);
         opts.denoise = 70.0;
+        opts.brighten = 40.0;
         let full = enhance(&src, &opts).unwrap().to_rgb8();
         let part = enhance_region(&src, &opts, (20, 10, 16, 12))
             .unwrap()

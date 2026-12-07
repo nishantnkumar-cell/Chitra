@@ -130,6 +130,15 @@ enum OverviewAction {
     Browse(Option<PathBuf>),
 }
 
+/// The Rename window: the file, the name being typed (without extension).
+struct Rename {
+    path: PathBuf,
+    stem: String,
+    ext: String,
+    error: Option<String>,
+    focus: bool,
+}
+
 struct App {
     entries: Vec<Entry>,
     index: usize,
@@ -165,6 +174,7 @@ struct App {
     wheel_acc: f32,
     wheel_quiet_until: Instant,
     confirm_delete: Option<PathBuf>,
+    rename: Option<Rename>,
     toast: Option<(String, Instant)>,
     convert: ConvertDialog,
     enhance: EnhanceDialog,
@@ -230,6 +240,7 @@ impl App {
             wheel_acc: 0.0,
             wheel_quiet_until: Instant::now(),
             confirm_delete: None,
+            rename: None,
             toast: None,
             convert: ConvertDialog::default(),
             enhance: EnhanceDialog::default(),
@@ -656,6 +667,10 @@ impl App {
                 self.thumbs.remove(&path);
                 if let Some(pos) = self.entries.iter().position(|e| e.path == path) {
                     self.entries.remove(pos);
+                    // Deleted from the grid's menu, before the current photo.
+                    if pos < self.index {
+                        self.index -= 1;
+                    }
                     if self.index >= self.entries.len() && self.index > 0 {
                         self.index = self.entries.len() - 1;
                     }
@@ -670,6 +685,63 @@ impl App {
                 self.toast(format!("Moved {name} to the Recycle Bin"));
             }
             Err(e) => self.toast(format!("Could not delete: {e}")),
+        }
+    }
+
+    /// Open the Rename window on `path`.
+    fn start_rename(&mut self, path: Option<PathBuf>) {
+        let Some(path) = path else {
+            return;
+        };
+        let (stem, ext) = folder::split_name(&path);
+        self.rename = Some(Rename {
+            path,
+            stem,
+            ext,
+            error: None,
+            focus: true,
+        });
+    }
+
+    /// Rename the file in the Rename window; on a problem, show it there.
+    fn finish_rename(&mut self) {
+        let Some(r) = self.rename.as_mut() else {
+            return;
+        };
+        let path = r.path.clone();
+        // Windows cannot rename a file that is open for playing.
+        let playing = self.video.as_ref().is_some_and(|v| v.path() == path);
+        if playing {
+            self.video = None;
+        }
+        match folder::rename_keeping_extension(&path, &r.stem) {
+            Ok(new) => {
+                self.rename = None;
+                if new == path {
+                    return;
+                }
+                if let Some(c) = self.cache.remove(&path) {
+                    self.cache.insert(new.clone(), c);
+                }
+                if let Some(t) = self.thumbs.remove(&path) {
+                    self.thumbs.insert(new.clone(), t);
+                }
+                if let Some(e) = self.entries.iter_mut().find(|e| e.path == path) {
+                    e.path = new.clone();
+                }
+                // Keeps the same photo current, wherever the name sorts to.
+                self.resort();
+                let name = new.file_name().unwrap_or_default().to_string_lossy();
+                self.toast(format!("Renamed to {name}"));
+            }
+            Err(e) => {
+                r.error = Some(e);
+                r.focus = true;
+            }
+        }
+        if playing {
+            self.reset_view();
+            self.schedule();
         }
     }
 
@@ -748,6 +820,7 @@ impl App {
             self.open(path);
         }
         if self.confirm_delete.is_some()
+            || self.rename.is_some()
             || self.printing.dialog_open()
             || ctx.egui_wants_keyboard_input()
         {
@@ -836,6 +909,9 @@ impl App {
         // Cmd+Backspace, since Mac laptops have no forward-Delete key.
         if key(none, Key::Delete) || key(cmd, Key::Backspace) {
             self.confirm_delete = self.current_path();
+        }
+        if key(none, Key::F2) {
+            self.start_rename(self.current_path());
         }
         let (back, forward) = ctx.input(|i| {
             (
@@ -1253,6 +1329,14 @@ impl App {
                 self.print_current();
             }
             ui.separator();
+            let has = !self.entries.is_empty();
+            if item(ui, has, "Rename…", "F2") {
+                self.start_rename(self.current_path());
+            }
+            if item(ui, has, "Move to Recycle Bin", "Delete") {
+                self.confirm_delete = self.current_path();
+            }
+            ui.separator();
             if item(ui, true, "Settings", "Ctrl+,") {
                 self.show_settings = true;
             }
@@ -1661,6 +1745,8 @@ impl App {
 
         let mut clicked = None;
         let mut opened = None;
+        let mut rename = None;
+        let mut delete = None;
         let mut visible = 0..0;
         let entries = &self.entries;
         let thumbs = &self.thumbs;
@@ -1705,6 +1791,20 @@ impl App {
                         } else if resp.clicked() {
                             clicked = Some(i);
                         }
+                        resp.context_menu(|ui| {
+                            if ui.button("Open").clicked() {
+                                opened = Some(i);
+                                ui.close();
+                            }
+                            if ui.button("Rename…").clicked() {
+                                rename = Some(i);
+                                ui.close();
+                            }
+                            if ui.button("Move to Recycle Bin").clicked() {
+                                delete = Some(i);
+                                ui.close();
+                            }
+                        });
                         resp.on_hover_text(entries[i].file_name());
                     }
                 });
@@ -1719,6 +1819,12 @@ impl App {
         if let Some(i) = opened {
             self.go_to(i);
             self.toggle_mode();
+        }
+        if let Some(i) = rename {
+            self.start_rename(self.entries.get(i).map(|e| e.path.clone()));
+        }
+        if let Some(i) = delete {
+            self.confirm_delete = self.entries.get(i).map(|e| e.path.clone());
         }
         self.request_thumbs(visible, cols);
     }
@@ -2021,6 +2127,53 @@ impl App {
             }
         }
 
+        if let Some(r) = self.rename.as_mut() {
+            let mut confirm = false;
+            let mut cancel = false;
+            let modal = egui::Modal::new(egui::Id::unique("rename-file")).show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.heading("Rename");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut r.stem)
+                            .desired_width(300.0 - ui.spacing().item_spacing.x),
+                    );
+                    if r.focus {
+                        r.focus = false;
+                        edit.request_focus();
+                    }
+                    if edit.changed() {
+                        r.error = None;
+                    }
+                    if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        confirm = true;
+                    }
+                    if !r.ext.is_empty() {
+                        ui.label(&r.ext)
+                            .on_hover_text("The extension stays the same");
+                    }
+                });
+                if let Some(e) = &r.error {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Rename").clicked() {
+                        confirm = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+            if confirm {
+                self.finish_rename();
+            } else if cancel || modal.should_close() {
+                self.rename = None;
+            }
+        }
+
         self.settings_window(ctx);
         self.about.show(ctx);
         self.updates(ctx);
@@ -2313,6 +2466,8 @@ const HELP: &[(&str, &str)] = &[
     ("S", "Slideshow"),
     ("[ / ]", "Slideshow: fewer / more seconds per photo"),
     ("Delete, Cmd+Backspace", "Move to Recycle Bin"),
+    ("F2", "Rename"),
+    ("Right-click a thumbnail", "Rename, Move to Recycle Bin"),
     ("Ctrl+C / Ctrl+Shift+C", "Copy image / copy path"),
     ("Ctrl+O / Ctrl+Shift+O", "Open file / folder"),
     ("Ctrl+S", "Convert (batch)"),

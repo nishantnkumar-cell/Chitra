@@ -131,6 +131,8 @@ Chitra lists the rest of the folder and you move through it with the keyboard.
 | S | Slideshow (3 s per photo by default) |
 | [ and ] | Fewer or more seconds per photo (1 to 60), also in Settings |
 | Delete, Cmd+Backspace (Mac) | Move to Recycle Bin (asks first) |
+| F2 | Rename the photo (the extension stays) |
+| Right-click a thumbnail | Open, Rename, Move to Recycle Bin |
 | Ctrl+C / Ctrl+Shift+C | Copy image / copy file path |
 | Ctrl+O / Ctrl+Shift+O | Open file / open folder |
 | Ctrl+S | Convert dialog |
@@ -252,6 +254,7 @@ Exit codes: 0 all converted, 1 some files failed (or none were found), 2 bad arg
 | `-s, --resize SIZE` | `2048` longest side, `50%`, or `1920x1080` box; never enlarges unless `--upscale` |
 | `--scale N` | Enlarge 1x, 2x, 3x or 4x (Lanczos3); not with `--resize` |
 | `--denoise N` | Reduce grain and JPEG colour blotches first, 0-100 (try 30) |
+| `--brighten N` | Lift shadows and mid-tones, 0-100 (try 30); not with `--ai` |
 | `--sharpen PERCENT` | Sharpen 0-300 (try 80); see [Upscale and sharpen](#upscale-and-sharpen) |
 | `--sharpen-radius PX` | Sharpen radius in output pixels (default: by scale) |
 | `--sharpen-threshold N` | Sharpen brightness changes under N (0-255) less (default 3) |
@@ -292,6 +295,9 @@ keeps up while you move the sliders.
   blotches of old JPEGs before enlarging, keeping edges sharp, so the
   enlargement and the sharpening don't make the noise worse. Too high looks
   waxy.
+- **Brighten**: 0 to 100 (off by default). Lifts the shadows and mid-tones
+  of dark photos; black and white stay as they are, so nothing burns out.
+  Classic method only.
 - **Sharpen**: 0 to 300%; 80% is a good start. The sharpening works on
   brightness only, so colours do not fringe.
 - **Radius**: the size of the detail to bring out. **Auto** picks one for the

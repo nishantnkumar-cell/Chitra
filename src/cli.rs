@@ -56,6 +56,8 @@ CONVERT OPTIONS:
                              rest, blended at the edges; much quicker
         --denoise N          Reduce grain and JPEG colour blotches first,
                              0-100 (try 30)
+        --brighten N         Lift shadows and mid-tones, 0-100 (try 30);
+                             black and white stay put. Not with --ai
         --sharpen PERCENT    Sharpen by this amount, 0-300 (try 80)
         --sharpen-radius PX  Sharpen radius in output pixels (default: by scale,
                              1.0 at 1x up to 2.2 at 4x)
@@ -130,6 +132,7 @@ fn parse_convert(
     let mut radius: Option<f32> = None;
     let mut threshold: Option<f32> = None;
     let mut denoise: Option<f32> = None;
+    let mut brighten: Option<f32> = None;
     let mut ai = false;
     let mut ai_strength: Option<f32> = None;
     let mut ai_model: Option<chitra::ai::Model> = None;
@@ -220,6 +223,13 @@ fn parse_convert(
                 }
                 denoise = Some(d);
             }
+            Long("brighten") => {
+                let b: f32 = parser.value()?.parse()?;
+                if !(0.0..=100.0).contains(&b) {
+                    return Err("--brighten must be between 0 and 100".into());
+                }
+                brighten = Some(b);
+            }
             Long("sharpen-threshold") => {
                 let t: f32 = parser.value()?.parse()?;
                 if !(0.0..=255.0).contains(&t) {
@@ -261,6 +271,7 @@ fn parse_convert(
         || radius.is_some()
         || threshold.is_some()
         || denoise.is_some()
+        || brighten.is_some()
         || ai
         || ai_model.is_some()
         || ai_strength.is_some()
@@ -278,7 +289,11 @@ fn parse_convert(
             e.threshold = t;
         }
         e.denoise = denoise.unwrap_or(0.0);
+        e.brighten = brighten.unwrap_or(0.0);
         e.ai = ai || ai_strength.is_some() || ai_model.is_some();
+        if e.ai && e.brighten > 0.0 {
+            return Err("--brighten works with the classic method, not with --ai".into());
+        }
         if let Some(m) = ai_model {
             e.ai_model = m;
         }

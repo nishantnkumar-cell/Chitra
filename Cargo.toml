@@ -198,6 +198,14 @@ opt-level = 3
 [profile.release.package.fast_image_resize]
 opt-level = 3
 
+# Chitra's own code (sharpen, reduce noise, brighten, resize glue, the
+# folder scanner) and egui's drawing: speed matters more than size.
+[profile.release.package.chitra]
+opt-level = 3
+
+[profile.release.package.epaint]
+opt-level = 3
+
 # The AI engines: opt-level 3 makes them 1.2 to 2.4 times faster than "z".
 [profile.release.package.chitra-nn]
 opt-level = 3

@@ -188,7 +188,8 @@ is free on every GitHub plan.
 
 - tests on Windows, Linux and macOS;
 - `cargo fmt`, `clippy` and `cargo deny`;
-- the Windows exe size budget and hardening checks;
+- the Windows exe size (reported, with a warning past the guide figure;
+  it never fails the build, since speed comes before size) and hardening checks;
 - the Windows installer and Linux packages, which are installed and run;
 - a draft release when a `v*` tag is pushed.
 

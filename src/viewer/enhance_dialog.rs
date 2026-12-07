@@ -97,6 +97,8 @@ pub struct EnhanceDialog {
     threshold: f32,
     /// Noise reduction, 0 to 100.
     denoise: f32,
+    /// Brightening, 0 to 100 (Classic method).
+    brighten: f32,
     /// Enlarge with the AI model.
     ai: bool,
     ai_model: chitra::ai::Model,
@@ -156,6 +158,7 @@ impl Default for EnhanceDialog {
             radius_auto: true,
             threshold: 3.0,
             denoise: DEFAULT_DENOISE,
+            brighten: 0.0,
             ai: false,
             ai_model: chitra::ai::Model::Fast,
             ai_strength: 100.0,
@@ -220,6 +223,7 @@ impl EnhanceDialog {
             radius: self.radius,
             threshold: self.threshold,
             denoise: self.denoise,
+            brighten: if self.ai { 0.0 } else { self.brighten },
             ai: self.ai,
             ai_model: self.ai_model,
             ai_strength: self.ai_strength / 100.0,
@@ -522,8 +526,13 @@ impl EnhanceDialog {
             if !dev.is_empty() {
                 what += &format!(", on the {dev}");
             }
-        } else if self.denoise > 0.0 {
-            what += &format!(", noise {:.0}", self.denoise);
+        } else {
+            if self.denoise > 0.0 {
+                what += &format!(", noise {:.0}", self.denoise);
+            }
+            if self.brighten > 0.0 {
+                what += &format!(", brighten {:.0}", self.brighten);
+            }
         }
         let (labels, _) =
             ui.allocate_exact_size(Vec2::new(pane.x * 2.0 + gap, label_h), Sense::hover());
@@ -1087,6 +1096,16 @@ impl EnhanceDialog {
                     "Smooths grain and the colour blotches of old JPEGs before enlarging, \
                      keeping edges sharp. 0 turns it off; too high looks waxy.",
                 );
+            ui.label("Brighten");
+            ui.add(
+                egui::Slider::new(&mut self.brighten, 0.0..=100.0)
+                    .step_by(5.0)
+                    .fixed_decimals(0),
+            )
+            .on_hover_text(
+                "Lifts shadows and mid-tones of dark photos. Black and white stay as \
+                     they are, so nothing burns out. 0 turns it off.",
+            );
         }
         ui.label("Sharpen");
         ui.add(
@@ -1128,6 +1147,7 @@ impl EnhanceDialog {
                 self.radius = enhance::default_radius(self.scale);
                 self.threshold = 3.0;
                 self.denoise = DEFAULT_DENOISE;
+                self.brighten = 0.0;
             }
             if self.ai && self.source.is_some() {
                 self.ai_button(ui);
