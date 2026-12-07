@@ -969,7 +969,7 @@ fn run_tile(
                         pass.set_pipeline(&g.conv);
                         pass.set_bind_group(0, &bg, &[]);
                         pass.dispatch_workgroups(
-                            w.div_ceil(8) as u32,
+                            w.div_ceil(32) as u32,
                             h.div_ceil(8) as u32,
                             conv.cout.div_ceil(16) as u32,
                         );

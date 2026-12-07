@@ -28,16 +28,26 @@ struct Params {
 // ----- 3x3 convolution ----------------------------------------------------------
 // Params: w, h, cin, cout, in_base, in_stride, out_base, out_stride,
 // act (0 none, 1 leaky, 2 PReLU), leaky slope (f32 bits), cout rounded up to 4.
-// A workgroup makes 8 x 8 pixels x 16 output channels; input channels are
-// taken 16 at a time through workgroup memory.
+//
+// A workgroup of 8 x 8 threads makes a block of 32 x 8 pixels for 16 output
+// channels; each thread makes four neighbouring pixels of one row, so the
+// six input values it needs per kernel row are read once and used for all
+// four. Input channels are taken 8 at a time through workgroup memory,
+// stored channel-major with a row pitch of 35 so that the threads of a
+// subgroup read different banks. Weights are read by every thread at once
+// (a broadcast).
 
-const TS: u32 = 8u;
-const PATCH: u32 = 10u;
-const CI: u32 = 16u;
-const CO: u32 = 16u;
+const BW: u32 = 32u;              // block width in pixels
+const BH: u32 = 8u;               // block height
+const PW: u32 = BW + 2u;          // patch width read
+const PH: u32 = BH + 2u;          // patch height read
+const PITCH: u32 = 35u;           // patch row pitch in workgroup memory
+const PLANE: u32 = PITCH * PH;    // one channel of the patch
+const CI: u32 = 8u;               // input channels per step
+const CO: u32 = 16u;              // output channels per workgroup
 
-var<workgroup> tin: array<f32, 1600>;       // [PATCH][PATCH][CI]
-var<workgroup> tw: array<vec4<f32>, 576>;   // [9][CI][CO / 4]
+var<workgroup> tin: array<f32, 2800>;       // [CI][PH][PITCH]
+var<workgroup> tw: array<vec4<f32>, 288>;   // [9][CI][CO / 4]
 
 @compute @workgroup_size(8, 8, 1)
 fn conv(
@@ -59,28 +69,44 @@ fn conv(
     let wp = w + 2u;
     let hp = h + 2u;
     // Padded coordinates: the patch starts one pixel up and left of the block.
-    let ox = wg.x * TS;
-    let oy = wg.y * TS;
-    let x = ox + lid.x + 1u;
-    let y = oy + lid.y + 1u;
+    let ox = wg.x * BW;
+    let oy = wg.y * BH;
     let co0 = wg.z * CO;
+    let lx = lid.x * 4u;
 
-    var a0 = vec4<f32>(0.0);
-    var a1 = vec4<f32>(0.0);
-    var a2 = vec4<f32>(0.0);
-    var a3 = vec4<f32>(0.0);
+    // aJQ: pixel J, output channels co0 + 4Q .. 4Q + 3. Written out so
+    // every compiler keeps them in registers.
+    var a00 = vec4<f32>(0.0);
+    var a01 = vec4<f32>(0.0);
+    var a02 = vec4<f32>(0.0);
+    var a03 = vec4<f32>(0.0);
+    var a10 = vec4<f32>(0.0);
+    var a11 = vec4<f32>(0.0);
+    var a12 = vec4<f32>(0.0);
+    var a13 = vec4<f32>(0.0);
+    var a20 = vec4<f32>(0.0);
+    var a21 = vec4<f32>(0.0);
+    var a22 = vec4<f32>(0.0);
+    var a23 = vec4<f32>(0.0);
+    var a30 = vec4<f32>(0.0);
+    var a31 = vec4<f32>(0.0);
+    var a32 = vec4<f32>(0.0);
+    var a33 = vec4<f32>(0.0);
 
     for (var cb = 0u; cb < cin; cb += CI) {
-        for (var e = li; e < PATCH * PATCH * CI; e += 64u) {
+        // Channel-fastest reads keep each pixel's channels together in memory.
+        for (var e = li; e < PW * PH * CI; e += 64u) {
             let ci = e % CI;
             let pix = e / CI;
-            let gx = ox + pix % PATCH;
-            let gy = oy + pix / PATCH;
+            let px = pix % PW;
+            let py = pix / PW;
+            let gx = ox + px;
+            let gy = oy + py;
             var v = 0.0;
             if (gx < wp && gy < hp && cb + ci < cin) {
                 v = arena[in_base + (gy * wp + gx) * in_stride + cb + ci];
             }
-            tin[e] = v;
+            tin[ci * PLANE + py * PITCH + px] = v;
         }
         for (var e = li; e < 9u * CI * 4u; e += 64u) {
             let q = e % 4u;
@@ -94,40 +120,122 @@ fn conv(
             tw[e] = v;
         }
         workgroupBarrier();
-        for (var k = 0u; k < 9u; k++) {
-            let tb = ((lid.y + k / 3u) * PATCH + lid.x + k % 3u) * CI;
-            let wb = k * CI * 4u;
-            for (var ci = 0u; ci < CI; ci++) {
-                let v = tin[tb + ci];
-                let o = wb + ci * 4u;
-                a0 += v * tw[o];
-                a1 += v * tw[o + 1u];
-                a2 += v * tw[o + 2u];
-                a3 += v * tw[o + 3u];
+        let steps = min(CI, cin - cb);
+        for (var ci = 0u; ci < steps; ci++) {
+            for (var ky = 0u; ky < 3u; ky++) {
+                let rb = ci * PLANE + (lid.y + ky) * PITCH + lx;
+                let r0 = tin[rb];
+                let r1 = tin[rb + 1u];
+                let r2 = tin[rb + 2u];
+                let r3 = tin[rb + 3u];
+                let r4 = tin[rb + 4u];
+                let r5 = tin[rb + 5u];
+                {
+                    let wb = ((ky * 3u + 0u) * CI + ci) * 4u;
+                    let w0 = tw[wb];
+                    let w1 = tw[wb + 1u];
+                    let w2 = tw[wb + 2u];
+                    let w3 = tw[wb + 3u];
+                    a00 += r0 * w0;
+                    a01 += r0 * w1;
+                    a02 += r0 * w2;
+                    a03 += r0 * w3;
+                    a10 += r1 * w0;
+                    a11 += r1 * w1;
+                    a12 += r1 * w2;
+                    a13 += r1 * w3;
+                    a20 += r2 * w0;
+                    a21 += r2 * w1;
+                    a22 += r2 * w2;
+                    a23 += r2 * w3;
+                    a30 += r3 * w0;
+                    a31 += r3 * w1;
+                    a32 += r3 * w2;
+                    a33 += r3 * w3;
+                }
+                {
+                    let wb = ((ky * 3u + 1u) * CI + ci) * 4u;
+                    let w0 = tw[wb];
+                    let w1 = tw[wb + 1u];
+                    let w2 = tw[wb + 2u];
+                    let w3 = tw[wb + 3u];
+                    a00 += r1 * w0;
+                    a01 += r1 * w1;
+                    a02 += r1 * w2;
+                    a03 += r1 * w3;
+                    a10 += r2 * w0;
+                    a11 += r2 * w1;
+                    a12 += r2 * w2;
+                    a13 += r2 * w3;
+                    a20 += r3 * w0;
+                    a21 += r3 * w1;
+                    a22 += r3 * w2;
+                    a23 += r3 * w3;
+                    a30 += r4 * w0;
+                    a31 += r4 * w1;
+                    a32 += r4 * w2;
+                    a33 += r4 * w3;
+                }
+                {
+                    let wb = ((ky * 3u + 2u) * CI + ci) * 4u;
+                    let w0 = tw[wb];
+                    let w1 = tw[wb + 1u];
+                    let w2 = tw[wb + 2u];
+                    let w3 = tw[wb + 3u];
+                    a00 += r2 * w0;
+                    a01 += r2 * w1;
+                    a02 += r2 * w2;
+                    a03 += r2 * w3;
+                    a10 += r3 * w0;
+                    a11 += r3 * w1;
+                    a12 += r3 * w2;
+                    a13 += r3 * w3;
+                    a20 += r4 * w0;
+                    a21 += r4 * w1;
+                    a22 += r4 * w2;
+                    a23 += r4 * w3;
+                    a30 += r5 * w0;
+                    a31 += r5 * w1;
+                    a32 += r5 * w2;
+                    a33 += r5 * w3;
+                }
             }
         }
         workgroupBarrier();
     }
 
-    if (x > w || y > h) {
+    let y = oy + lid.y + 1u;
+    if (y > h) {
         return;
     }
-    let acc = array<vec4<f32>, 4>(a0, a1, a2, a3);
-    let dst = out_base + (y * wp + x) * out_stride;
-    for (var j = 0u; j < CO; j++) {
-        let co = co0 + j;
-        if (co >= cout) {
+    let acc = array<vec4<f32>, 16>(
+        a00, a01, a02, a03, a10, a11, a12, a13,
+        a20, a21, a22, a23, a30, a31, a32, a33,
+    );
+    for (var j = 0u; j < 4u; j++) {
+        let x = ox + lx + j + 1u;
+        if (x > w) {
             break;
         }
-        var v = acc[j / 4u][j % 4u] + bias[co];
-        if (v < 0.0) {
-            if (act == 1u) {
-                v *= leaky;
-            } else if (act == 2u) {
-                v *= slopes[co];
+        let dst = out_base + (y * wp + x) * out_stride;
+        for (var q = 0u; q < 4u; q++) {
+            let a = acc[j * 4u + q];
+            for (var e = 0u; e < 4u; e++) {
+                let co = co0 + q * 4u + e;
+                if (co >= cout) {
+                    break;
+                }
+                var v = a[e] + bias[co];
+                if (v < 0.0) {
+                    if (act == 1u) {
+                        v *= leaky;
+                    } else if (act == 2u) {
+                        v *= slopes[co];
+                    }
+                }
+                arena[dst + co] = v;
             }
         }
-        arena[dst + co] = v;
     }
 }
 
