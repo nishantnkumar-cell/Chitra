@@ -678,12 +678,8 @@ fn blend(ai: &mut [f32], plain: &[f32], strength: f32) {
         });
 }
 
-/// Most cores the processor path uses. More rarely helps: on chips with
-/// several core groups (chiplets), cores beyond one group mostly wait on
-/// memory.
-const MAX_THREADS: usize = 4;
-
-/// The processor path's own threads, at most `MAX_THREADS`, at low priority.
+/// The processor path's own threads, one per hardware thread
+/// (`CHITRA_AI_THREADS` overrides it), at low priority.
 /// Kept apart from the global pool so photo loading and thumbnails, which
 /// use that pool, never wait behind a long upscale, and below everything
 /// else so the rest of the computer stays responsive while it runs.
@@ -694,7 +690,7 @@ fn pool() -> &'static rayon::ThreadPool {
         let threads = std::env::var("CHITRA_AI_THREADS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(cores.min(MAX_THREADS));
+            .unwrap_or(cores);
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|i| format!("chitra-ai-{i}"))
