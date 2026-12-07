@@ -5,13 +5,13 @@
 //! `cin` channels of a wider buffer lets densely connected layers skip
 //! concatenation.
 //!
-//! Convolutions use Winograd's F(2x2, 3x3) method: each 2x2 block of output
-//! pixels comes from a 4x4 block of input, transformed so that the 3x3
-//! kernel becomes 16 element-wise products instead of 36 multiply-adds. Over
-//! all channels those are 16 matrix products (`ndarray`/`matrixmultiply`,
-//! which pick AVX/FMA or NEON at run time), 2.25 times less arithmetic than
+//! Convolutions use Winograd's F(4x4, 3x3) method: each 4x4 block of output
+//! pixels comes from a 6x6 block of input, transformed so that the 3x3
+//! kernel becomes 36 element-wise products instead of 144 multiply-adds. Over
+//! all channels those are 36 matrix products (`ndarray`/`matrixmultiply`,
+//! which pick AVX/FMA or NEON at run time), four times less arithmetic than
 //! the direct method. Results differ from a direct convolution only by float
-//! rounding.
+//! rounding (about 1e-6 of the values here).
 
 use ndarray::linalg::general_mat_mul;
 use ndarray::{ArrayView2, ArrayViewMut2, ShapeBuilder};
@@ -69,22 +69,20 @@ impl Conv {
         Ok(Conv::new(cin, cout, w, bias))
     }
 
-    /// The 16 transformed `cin x cout` weight matrices, `G g G^T` for each
+    /// The 36 transformed `cin x cout` weight matrices, `G g G^T` for each
     /// input and output channel pair.
     fn wino(&self) -> &[f32] {
         self.wino.get_or_init(|| {
             let (cin, cout) = (self.cin, self.cout);
-            let mut u = vec![0f32; 16 * cin * cout];
-            // G is [[1, 0, 0], [1/2, 1/2, 1/2], [1/2, -1/2, 1/2], [0, 0, 1]].
-            let g4 = |a: f32, b: f32, c: f32| [a, 0.5 * (a + b + c), 0.5 * (a - b + c), c];
+            let mut u = vec![0f32; 36 * cin * cout];
             for ci in 0..cin {
                 for co in 0..cout {
                     let k = |i: usize| self.w[(i * cin + ci) * cout + co];
-                    let cols: [[f32; 4]; 3] = std::array::from_fn(|c| g4(k(c), k(3 + c), k(6 + c)));
-                    for r in 0..4 {
-                        let row = g4(cols[0][r], cols[1][r], cols[2][r]);
+                    let cols: [[f32; 6]; 3] = std::array::from_fn(|c| g6(k(c), k(3 + c), k(6 + c)));
+                    for r in 0..6 {
+                        let row = g6(cols[0][r], cols[1][r], cols[2][r]);
                         for (c, v) in row.iter().enumerate() {
-                            u[((r * 4 + c) * cin + ci) * cout + co] = *v;
+                            u[((r * 6 + c) * cin + ci) * cout + co] = *v;
                         }
                     }
                 }
@@ -92,6 +90,20 @@ impl Conv {
             u
         })
     }
+}
+
+/// One column of `G` times three kernel taps; `G` is
+/// [[1/4, 0, 0], [-1/6, -1/6, -1/6], [-1/6, 1/6, -1/6],
+///  [1/24, 1/12, 1/6], [1/24, -1/12, 1/6], [0, 0, 1]].
+fn g6(a: f32, b: f32, c: f32) -> [f32; 6] {
+    [
+        a / 4.0,
+        -(a + b + c) / 6.0,
+        -(a - b + c) / 6.0,
+        a / 24.0 + b / 12.0 + c / 6.0,
+        a / 24.0 - b / 12.0 + c / 6.0,
+        c,
+    ]
 }
 
 #[derive(Clone, Copy)]
@@ -125,13 +137,14 @@ const STRIP_PIXELS: usize = 1024;
 /// Convolve the first `conv.cin` channels of `src` (`stride` per pixel) into
 /// a new padded buffer of `conv.cout` channels, with bias and activation.
 ///
-/// The image is split into strips of whole row pairs, worked on in parallel,
+/// The image is split into strips of whole groups of four rows, worked on in
+/// parallel,
 /// so a single tile keeps every core busy.
 pub fn conv3x3(src: &[f32], stride: usize, g: Geo, conv: &Conv, act: Act) -> Vec<f32> {
     let (cout, wp, hp) = (conv.cout, g.wp(), g.h + 2);
     let wt = conv.wino();
     let mut out = vec![0f32; hp * wp * cout];
-    let rows = 2 * (STRIP_PIXELS / 4 / g.w.div_ceil(2)).max(1);
+    let rows = 4 * (STRIP_PIXELS / 16 / g.w.div_ceil(4)).max(1);
     // Padded rows 1..=h; the border rows 0 and h + 1 stay zero.
     out[wp * cout..(g.h + 1) * wp * cout]
         .par_chunks_mut(rows * wp * cout)
@@ -162,142 +175,129 @@ thread_local! {
     static SCRATCH: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
+/// `B^T` times six channel vectors, into `out` (six vectors of `n`). `B^T` is
+/// [[4, 0, -5, 0, 1, 0], [0, -4, -4, 1, 1, 0], [0, 4, -4, -1, 1, 0],
+///  [0, -2, -1, 2, 1, 0], [0, 2, -1, -2, 1, 0], [0, 4, 0, -5, 0, 1]].
+fn bt6(d: [&[f32]; 6], out: &mut [f32], n: usize) {
+    let [d0, d1, d2, d3, d4, d5] = d.map(|v| &v[..n]);
+    let (o0, rest) = out[..6 * n].split_at_mut(n);
+    let (o1, rest) = rest.split_at_mut(n);
+    let (o2, rest) = rest.split_at_mut(n);
+    let (o3, rest) = rest.split_at_mut(n);
+    let (o4, o5) = rest.split_at_mut(n);
+    for k in 0..n {
+        let (a0, a1, a2, a3, a4, a5) = (d0[k], d1[k], d2[k], d3[k], d4[k], d5[k]);
+        o0[k] = 4.0 * a0 - 5.0 * a2 + a4;
+        o1[k] = a3 + a4 - 4.0 * (a1 + a2);
+        o2[k] = a4 - a3 + 4.0 * (a1 - a2);
+        o3[k] = a4 - a2 + 2.0 * (a3 - a1);
+        o4[k] = a4 - a2 - 2.0 * (a3 - a1);
+        o5[k] = 4.0 * a1 - 5.0 * a3 + a5;
+    }
+}
+
+/// `A^T` times six channel vectors, into `out` (four vectors of `n`). `A^T`
+/// is [[1, 1, 1, 1, 1, 0], [0, 1, -1, 2, -2, 0], [0, 1, 1, 4, 4, 0],
+///     [0, 1, -1, 8, -8, 1]].
+fn at6(m: [&[f32]; 6], out: &mut [f32], n: usize) {
+    let [m0, m1, m2, m3, m4, m5] = m.map(|v| &v[..n]);
+    let (o0, rest) = out[..4 * n].split_at_mut(n);
+    let (o1, rest) = rest.split_at_mut(n);
+    let (o2, o3) = rest.split_at_mut(n);
+    for k in 0..n {
+        let (p, q) = (m1[k] + m2[k], m1[k] - m2[k]);
+        let (r, t) = (m3[k] + m4[k], m3[k] - m4[k]);
+        o0[k] = m0[k] + p + r;
+        o1[k] = q + 2.0 * t;
+        o2[k] = p + 4.0 * r;
+        o3[k] = q + 8.0 * t + m5[k];
+    }
+}
+
 /// One strip of whole padded rows: transform the input blocks, multiply,
 /// transform back, and add bias and activation.
 fn wino_strip(at: &Strip, strip: &mut [f32], conv: &Conv, wt: &[f32], act: Act) {
     let (cin, cout) = (conv.cin, conv.cout);
     let (g, wp, hp) = (at.g, at.g.wp(), at.g.h + 2);
     let nrows = strip.len() / (wp * cout);
-    let tw = g.w.div_ceil(2);
-    let tiles = tw * nrows.div_ceil(2);
+    let tw = g.w.div_ceil(4);
+    let tiles = tw * nrows.div_ceil(4);
     SCRATCH.with_borrow_mut(|(u, m)| {
-        u.resize(16 * tiles * cin, 0.0);
-        m.resize(16 * tiles * cout, 0.0);
-        // Block t's 16 transformed channel vectors sit together at
-        // u[t * 16 * cin..], and its products at m[t * 16 * cout..].
+        u.resize(36 * tiles * cin, 0.0);
+        m.resize(36 * tiles * cout, 0.0);
+        // Block t's 36 transformed channel vectors sit together at
+        // u[t * 36 * cin..], and its products at m[t * 36 * cout..].
         let zero = vec![0f32; cin];
-        let mut r = vec![0f32; 16 * cin];
+        let mut r = vec![0f32; 36 * cin];
         for t in 0..tiles {
             let (ty, tx) = (t / tw, t % tw);
             let px = |i: usize, j: usize| -> &[f32] {
-                let (y, x) = (at.r0 - 1 + 2 * ty + i, 2 * tx + j);
+                let (y, x) = (at.r0 - 1 + 4 * ty + i, 4 * tx + j);
                 if y < hp && x < wp {
                     &at.src[(y * wp + x) * at.stride..][..cin]
                 } else {
                     &zero
                 }
             };
-            // B^T d B, where B^T is [[1, 0, -1, 0], [0, 1, 1, 0],
-            // [0, -1, 1, 0], [0, 1, 0, -1]]: first down each column ...
-            for j in 0..4 {
-                let (x0, x1, x2, x3) = (px(0, j), px(1, j), px(2, j), px(3, j));
-                let col = &mut r[j * 4 * cin..(j + 1) * 4 * cin];
-                let (r0, rest) = col.split_at_mut(cin);
-                let (r1, rest) = rest.split_at_mut(cin);
-                let (r2, r3) = rest.split_at_mut(cin);
-                let outs = r0.iter_mut().zip(r1).zip(r2).zip(r3);
-                let ins = x0.iter().zip(x1).zip(x2).zip(x3);
-                for ((((o0, o1), o2), o3), (((a0, a1), a2), a3)) in outs.zip(ins) {
-                    *o0 = a0 - a2;
-                    *o1 = a1 + a2;
-                    *o2 = a2 - a1;
-                    *o3 = a1 - a3;
-                }
+            // B^T d B: first down each column (r[(j * 6 + i) * cin..]) ...
+            for j in 0..6 {
+                let col = std::array::from_fn(|i| px(i, j));
+                bt6(col, &mut r[j * 6 * cin..], cin);
             }
             // ... then along each row.
-            let ut = &mut u[t * 16 * cin..(t + 1) * 16 * cin];
-            for i in 0..4 {
-                let q = |j: usize| &r[(j * 4 + i) * cin..][..cin];
-                let (q0, q1, q2, q3) = (q(0), q(1), q(2), q(3));
-                let row = &mut ut[i * 4 * cin..(i + 1) * 4 * cin];
-                let (o0, rest) = row.split_at_mut(cin);
-                let (o1, rest) = rest.split_at_mut(cin);
-                let (o2, o3) = rest.split_at_mut(cin);
-                sub(o0, q0, q2);
-                add(o1, q1, q2);
-                sub(o2, q2, q1);
-                sub(o3, q1, q3);
+            let ut = &mut u[t * 36 * cin..(t + 1) * 36 * cin];
+            for i in 0..6 {
+                let row = std::array::from_fn(|j| &r[(j * 6 + i) * cin..]);
+                bt6(row, &mut ut[i * 6 * cin..], cin);
             }
         }
 
-        for k in 0..16 {
+        for k in 0..36 {
             let a = ArrayView2::from_shape(
-                (tiles, cin).strides((16 * cin, 1)),
-                &u[k * cin..(tiles - 1) * 16 * cin + (k + 1) * cin],
+                (tiles, cin).strides((36 * cin, 1)),
+                &u[k * cin..(tiles - 1) * 36 * cin + (k + 1) * cin],
             )
             .expect("input view");
             let b = ArrayView2::from_shape((cin, cout), &wt[k * cin * cout..][..cin * cout])
                 .expect("weight view");
             let mut c = ArrayViewMut2::from_shape(
-                (tiles, cout).strides((16 * cout, 1)),
-                &mut m[k * cout..(tiles - 1) * 16 * cout + (k + 1) * cout],
+                (tiles, cout).strides((36 * cout, 1)),
+                &mut m[k * cout..(tiles - 1) * 36 * cout + (k + 1) * cout],
             )
             .expect("output view");
             general_mat_mul(1.0, &a, &b, 0.0, &mut c);
         }
 
-        // A^T m A, where A^T is [[1, 1, 1, 0], [0, 1, -1, -1]].
-        let mut s = vec![0f32; 8 * cout];
+        // A^T m A: down each column into s[(j * 4 + a) * cout..], then along
+        // each of the four output rows.
+        let mut s = vec![0f32; 24 * cout];
+        let mut q = vec![0f32; 4 * cout];
         for t in 0..tiles {
             let (ty, tx) = (t / tw, t % tw);
-            let mt = &m[t * 16 * cout..(t + 1) * 16 * cout];
-            let mv = |i: usize, j: usize| &mt[(i * 4 + j) * cout..][..cout];
-            for j in 0..4 {
-                let (a0, a1, a2, a3) = (mv(0, j), mv(1, j), mv(2, j), mv(3, j));
-                let (top, bottom) = s.split_at_mut(4 * cout);
-                for (o, ((p, q), r)) in top[j * cout..][..cout]
-                    .iter_mut()
-                    .zip(a0.iter().zip(a1).zip(a2))
-                {
-                    *o = p + q + r;
-                }
-                for (o, ((p, q), r)) in bottom[j * cout..][..cout]
-                    .iter_mut()
-                    .zip(a1.iter().zip(a2).zip(a3))
-                {
-                    *o = p - q - r;
-                }
+            let mt = &m[t * 36 * cout..(t + 1) * 36 * cout];
+            for j in 0..6 {
+                let col = std::array::from_fn(|i| &mt[(i * 6 + j) * cout..]);
+                at6(col, &mut s[j * 4 * cout..], cout);
             }
-            for a in 0..2 {
-                let oy = 2 * ty + a;
+            let across = (g.w - 4 * tx).min(4);
+            for a in 0..4 {
+                let oy = 4 * ty + a;
                 if oy >= nrows {
-                    continue;
+                    break;
                 }
-                let sr = &s[a * 4 * cout..(a + 1) * 4 * cout];
-                let (q0, rest) = sr.split_at(cout);
-                let (q1, rest) = rest.split_at(cout);
-                let (q2, q3) = rest.split_at(cout);
-                let both = 2 * tx + 1 < g.w;
-                let base = (oy * wp + 2 * tx + 1) * cout;
-                let dst = &mut strip[base..base + if both { 2 * cout } else { cout }];
-                let (left, right) = dst.split_at_mut(cout);
-                for ((((o, p), q), r), b) in left.iter_mut().zip(q0).zip(q1).zip(q2).zip(&conv.bias)
-                {
-                    *o = p + q + r + b;
-                }
-                if both {
-                    for ((((o, p), q), r), b) in
-                        right.iter_mut().zip(q1).zip(q2).zip(q3).zip(&conv.bias)
-                    {
-                        *o = p - q - r + b;
+                let row = std::array::from_fn(|j| &s[(j * 4 + a) * cout..]);
+                at6(row, &mut q, cout);
+                let base = (oy * wp + 4 * tx + 1) * cout;
+                let dst = &mut strip[base..base + across * cout];
+                for (o, v) in dst.chunks_exact_mut(cout).zip(q.chunks_exact(cout)) {
+                    for ((o, v), b) in o.iter_mut().zip(v).zip(&conv.bias) {
+                        *o = v + b;
                     }
                 }
                 activate(dst, cout, act);
             }
         }
     });
-}
-
-fn add(out: &mut [f32], a: &[f32], b: &[f32]) {
-    for (o, (a, b)) in out.iter_mut().zip(a.iter().zip(b)) {
-        *o = a + b;
-    }
-}
-
-fn sub(out: &mut [f32], a: &[f32], b: &[f32]) {
-    for (o, (a, b)) in out.iter_mut().zip(a.iter().zip(b)) {
-        *o = a - b;
-    }
 }
 
 /// Apply the activation to whole pixels of `cout` channels.
