@@ -206,7 +206,7 @@ pub fn brighten(image: &mut DynamicImage, amount: f32) {
             .par_chunks_mut(3 * 4096)
             .for_each(|c| c.iter_mut().for_each(|v| *v = brighten_curve(*v, amount))),
         DynamicImage::ImageRgba32F(b) => b.par_chunks_mut(4 * 4096).for_each(|c| {
-            for px in c.chunks_exact_mut(4) {
+            for px in c.as_chunks_mut::<4>().0 {
                 for v in &mut px[..3] {
                     *v = brighten_curve(*v, amount);
                 }
