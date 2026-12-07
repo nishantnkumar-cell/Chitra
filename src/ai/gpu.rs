@@ -143,6 +143,18 @@ fn rank(t: wgpu::DeviceType) -> Option<u8> {
     }
 }
 
+/// Lower is better. On Windows a card usually shows up through both Vulkan
+/// and DirectX 12. Vulkan comes first: DirectX 12 has to translate the
+/// shaders with the old FXC compiler, which can take more than a minute
+/// before every run.
+fn backend_rank(b: wgpu::Backend) -> u8 {
+    match b {
+        wgpu::Backend::Vulkan | wgpu::Backend::Metal => 0,
+        wgpu::Backend::Dx12 => 1,
+        _ => 2,
+    }
+}
+
 /// Every adapter the system offers, with the one Automatic would use.
 pub(super) fn adapters() -> (Vec<AdapterEntry>, Option<String>) {
     let list =
@@ -185,11 +197,7 @@ async fn init(want: &Compute) -> Option<Gpu> {
         Compute::Adapter(n) => all
             .iter()
             .filter(|a| a.get_info().name == *n)
-            .min_by_key(|a| match a.get_info().backend {
-                wgpu::Backend::Vulkan => 0,
-                wgpu::Backend::Dx12 => 1,
-                _ => 2,
-            })
+            .min_by_key(|a| backend_rank(a.get_info().backend))
             .cloned(),
         _ => None,
     };
@@ -204,7 +212,10 @@ async fn init(want: &Compute) -> Option<Gpu> {
                 let t = a.get_info().device_type;
                 rank(t).is_some() || allow_cpu
             })
-            .min_by_key(|a| rank(a.get_info().device_type).unwrap_or(9))
+            .min_by_key(|a| {
+                let i = a.get_info();
+                (rank(i.device_type).unwrap_or(9), backend_rank(i.backend))
+            })
             .cloned()
             .or_else(|| {
                 note("no graphics card with Vulkan, DirectX 12 or Metal support was found");
