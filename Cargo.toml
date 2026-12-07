@@ -214,11 +214,13 @@ opt-level = 3
 [profile.release.package.rayon-core]
 opt-level = 3
 
-# The AI upscaler's graphics card support: one backend per system keeps it small.
+# The AI upscaler's graphics card support: one backend per system keeps it
+# small. Windows also has Vulkan, because DirectX 12 compiles shaders with FXC,
+# which takes over a minute for these.
 [target.'cfg(windows)'.dependencies.wgpu]
 version = "30.0.1"
 default-features = false
-features = ["std", "parking_lot", "dx12", "wgsl"]
+features = ["std", "parking_lot", "vulkan", "dx12", "wgsl"]
 optional = true
 
 [target.'cfg(target_os = "macos")'.dependencies.wgpu]

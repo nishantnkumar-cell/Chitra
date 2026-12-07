@@ -1,6 +1,6 @@
-//! Real-ESRGAN's compact model (SRVGGNetCompact): a chain of 3x3
-//! convolutions of 64 channels with PReLU (34 in realesr-general-x4v3, 18 in
-//! the LSDIRCompact models), a 4x pixel shuffle, and the input enlarged
+//! The compact network design from Real-ESRGAN (SRVGGNetCompact): a chain
+//! of 3x3 convolutions of 64 channels with PReLU (18 in the LSDIRCompact
+//! models), a 4x pixel shuffle, and the input enlarged
 //! nearest-neighbour added back.
 
 use rayon::prelude::*;
@@ -36,36 +36,6 @@ impl Net {
             return Err("unexpected model layout".into());
         }
         Ok(Net { convs, prelu })
-    }
-
-    /// The weights halfway between `a` and `b` (same layout), as Real-ESRGAN
-    /// mixes its general model with the weak-denoise one.
-    pub fn halfway(a: &Net, b: &Net) -> Result<Net, String> {
-        let mid = |x: &[f32], y: &[f32]| -> Vec<f32> {
-            x.iter().zip(y).map(|(p, q)| 0.5 * (p + q)).collect()
-        };
-        let same = a.convs.len() == b.convs.len()
-            && a.convs
-                .iter()
-                .zip(&b.convs)
-                .all(|(p, q)| (p.cin, p.cout) == (q.cin, q.cout));
-        if !same {
-            return Err("the two Fast model files do not match".into());
-        }
-        Ok(Net {
-            convs: a
-                .convs
-                .iter()
-                .zip(&b.convs)
-                .map(|(p, q)| Conv::new(p.cin, p.cout, mid(&p.w, &q.w), mid(&p.bias, &q.bias)))
-                .collect(),
-            prelu: a
-                .prelu
-                .iter()
-                .zip(&b.prelu)
-                .map(|(p, q)| mid(p, q))
-                .collect(),
-        })
     }
 
     /// Run on one `w x h` RGB tile (0..1, row-major), giving the 4x result.

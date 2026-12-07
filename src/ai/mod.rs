@@ -1,7 +1,6 @@
-//! Optional AI upscaling. The models are separate downloads: NERVE
-//! (Apache-2.0) and the LSDIRCompact and Nomos8kSC models (CC-BY-4.0), all
-//! by Philip Hofmann, and the Real-ESRGAN models (BSD-3-Clause, by Xintao
-//! Wang et al.).
+//! Optional AI upscaling. The models are separate downloads, all by Philip
+//! Hofmann: NERVE (Apache-2.0) and the LSDIRCompact, Nomos8kSC and DAT face
+//! models (CC-BY-4.0).
 //!
 //! The model files are not part of Chitra: each is downloaded on first use
 //! into the config folder, or picked by hand, and only ever accepted when its
@@ -31,20 +30,6 @@ pub struct ModelFile {
     pub sha256: &'static str,
     pub bytes: u64,
 }
-
-pub const GENERAL: ModelFile = ModelFile {
-    name: "realesr-general-x4v3.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
-    sha256: "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
-    bytes: 4_885_111,
-};
-
-pub const WEAK_DENOISE: ModelFile = ModelFile {
-    name: "realesr-general-wdn-x4v3.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth",
-    sha256: "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca",
-    bytes: 4_885_111,
-};
 
 pub const NERVE: ModelFile = ModelFile {
     name: "4x_NERVE_OTF_fidelity.safetensors",
@@ -81,52 +66,17 @@ pub const FFHQ: ModelFile = ModelFile {
     bytes: 154_152_604,
 };
 
-pub const X2PLUS: ModelFile = ModelFile {
-    name: "RealESRGAN_x2plus.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
-    sha256: "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
-    bytes: 67_061_725,
-};
-
-pub const NET_X4PLUS: ModelFile = ModelFile {
-    name: "RealESRNet_x4plus.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.1/RealESRNet_x4plus.pth",
-    sha256: "a820b9bde89a874d7599d545567308ce6c128fc8754a53208eda016d40aa81df",
-    bytes: 67_040_989,
-};
-
-pub const ANIME: ModelFile = ModelFile {
-    name: "RealESRGAN_x4plus_anime_6B.pth",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
-    sha256: "f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da",
-    bytes: 17_938_799,
-};
-
 /// Every file any model uses, for recognising hand-downloaded copies.
-const ALL_FILES: [&ModelFile; 10] = [
-    &FACEUP,
-    &FFHQ,
-    &GENERAL,
-    &WEAK_DENOISE,
-    &NERVE,
-    &LSDIR_C3,
-    &NOMOS8K_SC,
-    &X2PLUS,
-    &NET_X4PLUS,
-    &ANIME,
-];
+const ALL_FILES: [&ModelFile; 5] = [&FACEUP, &FFHQ, &NERVE, &LSDIR_C3, &NOMOS8K_SC];
 
 /// The AI models Chitra can use. Each is a separate, optional download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Model {
-    /// realesr-general-x4v3 mixed half and half with its weak-denoise twin,
-    /// as Chitra 0.5 did by default: small and quick, clean on faces.
-    #[default]
-    Fast,
     /// NERVE (OTF fidelity): natural skin and texture, cleans up JPEG damage,
     /// without the streaks the GAN version draws on soft faces.
     Natural,
-    /// 4xLSDIRCompactC3: the quickest, for photos in good condition.
+    /// 4xLSDIRCompactC3: the quickest, natural skin; the default.
+    #[default]
     Quick,
     /// 4xNomos8kSC: the full ESRGAN network trained on Nomos8k, most detail
     /// without invented texture. Much slower.
@@ -137,88 +87,67 @@ pub enum Model {
     /// 4xFFHQDAT: the same network trained on FFHQ faces; stays closer to
     /// the photo. Very slow.
     FacesFaithful,
-    /// RealESRGAN_x2plus: the full Real-ESRGAN model trained for 2x.
-    Best2x,
-    /// RealESRNet_x4plus: Real-ESRGAN before its sharpening (GAN) training,
-    /// so it invents less texture and looks softer.
-    Faithful,
-    /// RealESRGAN_x4plus_anime_6B: a smaller full model for drawings,
-    /// cartoons and anime.
-    Drawings,
 }
 
 impl Model {
-    pub const ALL: [Model; 9] = [
-        Model::Fast,
-        Model::Natural,
+    pub const ALL: [Model; 5] = [
         Model::Quick,
+        Model::Natural,
         Model::Best,
         Model::FacesSharp,
         Model::FacesFaithful,
-        Model::Best2x,
-        Model::Faithful,
-        Model::Drawings,
     ];
 
     /// The name used on the command line.
     pub fn id(self) -> &'static str {
         match self {
-            Model::Fast => "fast",
             Model::Natural => "natural",
             Model::Quick => "quick",
             Model::Best => "best",
             Model::FacesSharp => "faces",
             Model::FacesFaithful => "faces-faithful",
-            Model::Best2x => "best-2x",
-            Model::Faithful => "faithful",
-            Model::Drawings => "drawings",
         }
     }
 
+    /// Reads [`Model::id`]. The ids of the models Chitra no longer has
+    /// (saved settings, scripts) mean the default.
     pub fn from_id(id: &str) -> Option<Model> {
-        Model::ALL.into_iter().find(|m| m.id() == id)
+        match id {
+            "fast" | "best-2x" | "faithful" | "drawings" => Some(Model::default()),
+            _ => Model::ALL.into_iter().find(|m| m.id() == id),
+        }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Model::Fast => "Fast",
             Model::Natural => "Natural",
             Model::Quick => "Quick",
             Model::Best => "Best",
             Model::FacesSharp => "Faces",
             Model::FacesFaithful => "Faces (faithful)",
-            Model::Best2x => "Best 2x",
-            Model::Faithful => "Faithful",
-            Model::Drawings => "Drawings",
         }
     }
 
     pub fn about(self) -> &'static str {
         match self {
-            Model::Fast => "Quick and clean; good all-rounder, also for faces.",
             Model::Natural => "Natural skin and texture; cleans up JPEG damage and old photos.",
-            Model::Quick => "Quickest; for photos in good condition.",
+            Model::Quick => "Quickest, with natural skin; a good all-rounder.",
             Model::Best => "Most detail without invented texture. Much slower.",
             Model::FacesSharp => {
                 "Portraits: sharp eyes, lashes and lips; adds some detail. Very slow."
             }
             Model::FacesFaithful => "Portraits, staying closer to the photo. Very slow.",
-            Model::Best2x => "A full model trained for 2x: quicker than Best for 2x results.",
-            Model::Faithful => "Invents less texture; softer, closer to the photo.",
-            Model::Drawings => "For drawings, cartoons and anime: clean lines and flat colour.",
         }
     }
 
     /// Who made the model and under which licence, for the window and README.
     pub fn credit(self) -> &'static str {
         match self {
-            Model::Fast => "Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause)",
             Model::Natural => "NERVE by Philip Hofmann (Apache-2.0)",
             Model::Quick => "4xLSDIRCompactC3 by Philip Hofmann (CC BY 4.0)",
             Model::Best => "4xNomos8kSC by Philip Hofmann (CC BY 4.0)",
             Model::FacesSharp => "4xFaceUpDAT by Philip Hofmann (CC BY 4.0)",
             Model::FacesFaithful => "4xFFHQDAT by Philip Hofmann (CC BY 4.0)",
-            _ => "Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause)",
         }
     }
 
@@ -229,23 +158,16 @@ impl Model {
     }
 
     pub fn scale(self) -> u32 {
-        match self {
-            Model::Best2x => 2,
-            _ => 4,
-        }
+        4
     }
 
     pub fn files(self) -> &'static [&'static ModelFile] {
         match self {
-            Model::Fast => &[&GENERAL, &WEAK_DENOISE],
             Model::Natural => &[&NERVE],
             Model::Quick => &[&LSDIR_C3],
             Model::Best => &[&NOMOS8K_SC],
             Model::FacesSharp => &[&FACEUP],
             Model::FacesFaithful => &[&FFHQ],
-            Model::Best2x => &[&X2PLUS],
-            Model::Faithful => &[&NET_X4PLUS],
-            Model::Drawings => &[&ANIME],
         }
     }
 
@@ -258,7 +180,7 @@ impl Model {
     /// (50 layers) so it reads a wider overlap.
     fn tiling(self) -> (usize, usize) {
         match self {
-            Model::Quick | Model::Fast => (256, 20),
+            Model::Quick => (256, 20),
             Model::Natural => (320, 24),
             // DAT pads to 32-token windows and attends across the whole
             // tile, so tiles are large with a wide overlap.
@@ -542,14 +464,7 @@ fn load(model: Model) -> Result<Ready, String> {
         Model::Natural => Ready::Nerve(Arc::new(nerve::Net::load(&w)?)),
         Model::FacesSharp | Model::FacesFaithful => Ready::Dat(Arc::new(dat::Net::load(&w)?)),
         Model::Quick => Ready::Compact(Arc::new(compact::Net::load(&w)?)),
-        Model::Fast => {
-            let twin = model.files()[1];
-            let b = read_weights(model, twin)?;
-            let weak = compact::Net::load(&pth::Weights::parse(twin.name, &b)?)?;
-            let general = compact::Net::load(&w)?;
-            Ready::Compact(Arc::new(compact::Net::halfway(&general, &weak)?))
-        }
-        _ => {
+        Model::Best => {
             let net = rrdb::Net::load(&w)?;
             if net.scale() as u32 != model.scale() {
                 return Err(format!("{} has the wrong scale", file.name));
@@ -605,7 +520,7 @@ pub fn upscale(image: &DynamicImage, model: Model, strength: f32) -> Result<Dyna
 
 /// Enlarge with `model` only inside `area` (x, y, width, height in `image`
 /// pixels), for the slow face models: the rest of the photo is enlarged with
-/// Fast (or Lanczos3 when Fast is not installed), and the two are blended
+/// Quick (or Lanczos3 when Quick is not installed), and the two are blended
 /// across a margin around the area so no edge shows.
 pub fn upscale_area(
     image: &DynamicImage,
@@ -625,8 +540,8 @@ pub fn upscale_area(
         area.1.saturating_add(area.3).min(h),
     );
     let src = image.to_rgb32f();
-    let rest = if Model::Fast.scale() == s && installed(Model::Fast) {
-        enlarge(src.clone(), Model::Fast, strength)?
+    let rest = if Model::Quick.scale() == s && installed(Model::Quick) {
+        enlarge(src.clone(), Model::Quick, strength)?
     } else {
         crate::resize::resize_with(
             &DynamicImage::ImageRgb32F(src.clone()),
@@ -763,12 +678,8 @@ fn blend(ai: &mut [f32], plain: &[f32], strength: f32) {
         });
 }
 
-/// Most cores the processor path uses. More rarely helps: on chips with
-/// several core groups (chiplets), cores beyond one group mostly wait on
-/// memory.
-const MAX_THREADS: usize = 4;
-
-/// The processor path's own threads, at most `MAX_THREADS`, at low priority.
+/// The processor path's own threads, one per hardware thread
+/// (`CHITRA_AI_THREADS` overrides it), at low priority.
 /// Kept apart from the global pool so photo loading and thumbnails, which
 /// use that pool, never wait behind a long upscale, and below everything
 /// else so the rest of the computer stays responsive while it runs.
@@ -779,7 +690,7 @@ fn pool() -> &'static rayon::ThreadPool {
         let threads = std::env::var("CHITRA_AI_THREADS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(cores.min(MAX_THREADS));
+            .unwrap_or(cores);
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|i| format!("chitra-ai-{i}"))
@@ -886,8 +797,7 @@ fn tiled(
     model: Model,
     run: impl Fn(&[f32], usize, usize) -> Vec<f32> + Sync,
 ) -> Vec<f32> {
-    let fold = if model == Model::Best2x { 2 } else { 1 };
-    let list = tiles(w, h, tile, pad, fold);
+    let list = tiles(w, h, tile, pad, 1);
     let one = |t: &Tile| run(&crop(src, w, h, t), t.pw, t.ph);
     let (ow, oh) = (w * s, h * s);
     let mut out = vec![0f32; ow * oh * 3];
@@ -895,7 +805,7 @@ fn tiled(
     // at once; each tile already uses every AI thread.
     // The face models need about half a gigabyte per tile; one at a time.
     let at_once = match model {
-        Model::Quick | Model::Fast => usize::MAX,
+        Model::Quick => usize::MAX,
         Model::FacesSharp | Model::FacesFaithful => 1,
         _ => 2,
     };
@@ -972,6 +882,8 @@ mod tests {
             assert!(!m.files().is_empty());
         }
         assert_eq!(Model::from_id("nope"), None);
+        // Removed models fall back to the default.
+        assert_eq!(Model::from_id("fast"), Some(Model::Quick));
     }
 
     #[test]
@@ -999,7 +911,7 @@ mod tests {
         let (w, h) = (37, 23);
         let src: Vec<f32> = (0..w * h * 3).map(|i| (i % 13) as f32 / 13.0).collect();
         // A 1x "model" that returns its crop: the tiles must reassemble it.
-        let out = tiled(&src, w, h, 1, 8, 3, Model::Best2x, |c, _, _| c.to_vec());
+        let out = tiled(&src, w, h, 1, 8, 3, Model::Best, |c, _, _| c.to_vec());
         assert_eq!(out, src);
     }
 }

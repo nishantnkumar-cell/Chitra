@@ -37,7 +37,7 @@ pub struct EnhanceOptions {
     /// Lanczos3 enlargement, which keeps more of the photo as it was.
     pub ai_strength: f32,
     /// For the face models: run the model only on this part of the photo
-    /// (x, y, width, height), and Fast on the rest; see `ai::upscale_area`.
+    /// (x, y, width, height), and Quick on the rest; see `ai::upscale_area`.
     pub ai_area: Option<(u32, u32, u32, u32)>,
 }
 
@@ -51,7 +51,7 @@ impl EnhanceOptions {
             threshold: 3.0,
             denoise: 0.0,
             ai: false,
-            ai_model: crate::ai::Model::Fast,
+            ai_model: crate::ai::Model::Quick,
             ai_strength: 1.0,
             ai_area: None,
         }

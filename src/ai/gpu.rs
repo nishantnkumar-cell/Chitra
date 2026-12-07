@@ -115,9 +115,16 @@ fn gpu() -> Option<Arc<Gpu>> {
     g
 }
 
+/// Vulkan, DirectX 12 and Metal, or what `WGPU_BACKEND` names (for testing,
+/// say `WGPU_BACKEND=dx12`).
+fn backends() -> wgpu::Backends {
+    let all = wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL;
+    wgpu::Backends::from_env().map_or(all, |b| b & all)
+}
+
 fn instance() -> wgpu::Instance {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-    desc.backends = wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL;
+    desc.backends = backends();
     wgpu::Instance::new(desc)
 }
 
@@ -143,12 +150,21 @@ fn rank(t: wgpu::DeviceType) -> Option<u8> {
     }
 }
 
+/// Lower is better. On Windows a card usually shows up through both Vulkan
+/// and DirectX 12. Vulkan comes first: DirectX 12 has to translate the
+/// shaders with the old FXC compiler, which can take more than a minute
+/// before every run.
+fn backend_rank(b: wgpu::Backend) -> u8 {
+    match b {
+        wgpu::Backend::Vulkan | wgpu::Backend::Metal => 0,
+        wgpu::Backend::Dx12 => 1,
+        _ => 2,
+    }
+}
+
 /// Every adapter the system offers, with the one Automatic would use.
 pub(super) fn adapters() -> (Vec<AdapterEntry>, Option<String>) {
-    let list =
-        pollster::block_on(instance().enumerate_adapters(
-            wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL,
-        ));
+    let list = pollster::block_on(instance().enumerate_adapters(backends()));
     let mut out: Vec<AdapterEntry> = Vec::new();
     let mut best: Option<(u8, String)> = None;
     for a in &list {
@@ -175,9 +191,7 @@ pub(super) fn adapters() -> (Vec<AdapterEntry>, Option<String>) {
 
 async fn init(want: &Compute) -> Option<Gpu> {
     let instance = instance();
-    let all = instance
-        .enumerate_adapters(wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL)
-        .await;
+    let all = instance.enumerate_adapters(backends()).await;
     let allow_cpu = std::env::var_os("CHITRA_GPU_ALLOW_CPU").is_some();
     // The chosen card by name (Vulkan before DirectX 12 when it shows up in
     // both), or the best one by type.
@@ -185,11 +199,7 @@ async fn init(want: &Compute) -> Option<Gpu> {
         Compute::Adapter(n) => all
             .iter()
             .filter(|a| a.get_info().name == *n)
-            .min_by_key(|a| match a.get_info().backend {
-                wgpu::Backend::Vulkan => 0,
-                wgpu::Backend::Dx12 => 1,
-                _ => 2,
-            })
+            .min_by_key(|a| backend_rank(a.get_info().backend))
             .cloned(),
         _ => None,
     };
@@ -204,7 +214,10 @@ async fn init(want: &Compute) -> Option<Gpu> {
                 let t = a.get_info().device_type;
                 rank(t).is_some() || allow_cpu
             })
-            .min_by_key(|a| rank(a.get_info().device_type).unwrap_or(9))
+            .min_by_key(|a| {
+                let i = a.get_info();
+                (rank(i.device_type).unwrap_or(9), backend_rank(i.backend))
+            })
             .cloned()
             .or_else(|| {
                 note("no graphics card with Vulkan, DirectX 12 or Metal support was found");
@@ -969,7 +982,7 @@ fn run_tile(
                         pass.set_pipeline(&g.conv);
                         pass.set_bind_group(0, &bg, &[]);
                         pass.dispatch_workgroups(
-                            w.div_ceil(8) as u32,
+                            w.div_ceil(32) as u32,
                             h.div_ceil(8) as u32,
                             conv.cout.div_ceil(16) as u32,
                         );

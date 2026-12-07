@@ -123,7 +123,7 @@ fn encode_unchecked<W: Write>(
             let img = png_compatible(image);
             let mut enc = PngEncoder::new_with_quality(
                 &mut out,
-                CompressionType::Default,
+                CompressionType::Level(3),
                 FilterType::Adaptive,
             );
             add_metadata(&mut enc, opts);

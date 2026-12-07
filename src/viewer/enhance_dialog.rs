@@ -107,7 +107,7 @@ pub struct EnhanceDialog {
     /// A model download or import running in the background.
     ai_job: Option<Receiver<Result<(), String>>>,
     ai_msg: Option<String>,
-    /// Face models: the part of the photo they run on (the rest uses Fast);
+    /// Face models: the part of the photo they run on (the rest uses Quick);
     /// `None` for the whole photo.
     face_area: Option<Region>,
     /// The part of the photo in view, for "Use the part in view".
@@ -157,7 +157,7 @@ impl Default for EnhanceDialog {
             threshold: 3.0,
             denoise: DEFAULT_DENOISE,
             ai: false,
-            ai_model: chitra::ai::Model::Fast,
+            ai_model: chitra::ai::Model::Quick,
             ai_strength: 100.0,
             ai_ready: false,
             ai_job: None,
@@ -203,9 +203,7 @@ fn auto_name(scale: u32, ai: bool) -> String {
 fn max_preview_pixels(ai: Option<chitra::ai::Model>) -> f32 {
     match ai {
         None => MAX_PREVIEW_PIXELS,
-        Some(chitra::ai::Model::Fast | chitra::ai::Model::Natural | chitra::ai::Model::Quick) => {
-            2_500_000.0
-        }
+        Some(chitra::ai::Model::Natural | chitra::ai::Model::Quick) => 2_500_000.0,
         // About ten seconds on four cores.
         Some(chitra::ai::Model::FacesSharp | chitra::ai::Model::FacesFaithful) => 250_000.0,
         Some(_) => 600_000.0,
@@ -455,9 +453,9 @@ impl EnhanceDialog {
         }
         // The AI preview is made once for the whole photo, so the view is
         // not limited by how much can be enhanced quickly.
-        // With a face area most of the photo uses Fast.
+        // With a face area most of the photo uses Quick.
         let model = if self.face_area_in_use().is_some() {
-            chitra::ai::Model::Fast
+            chitra::ai::Model::Quick
         } else {
             self.ai_model
         };
@@ -1135,7 +1133,7 @@ impl EnhanceDialog {
         });
     }
 
-    /// Face models: run on the face only (the part in view), Fast elsewhere.
+    /// Face models: run on the face only (the part in view), Quick elsewhere.
     fn face_area_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui
@@ -1145,7 +1143,7 @@ impl EnhanceDialog {
                 )
                 .on_hover_text(
                     "Zoom in on the face first. The face model then runs only \
-                     there and the rest of the photo uses Fast, which is many \
+                     there and the rest of the photo uses Quick, which is many \
                      times quicker. The edges are blended.",
                 )
                 .clicked()
@@ -1158,7 +1156,7 @@ impl EnhanceDialog {
         });
         match self.face_area {
             Some((x, y, w, h)) => ui.weak(format!(
-                "Face model on {w} × {h} px at {x}, {y} (outlined); Fast on the rest."
+                "Face model on {w} × {h} px at {x}, {y} (outlined); Quick on the rest."
             )),
             None => ui.weak(
                 "Face model on the whole photo (slow). To save time, zoom in on \
