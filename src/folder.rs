@@ -177,9 +177,168 @@ pub fn sort(entries: &mut [Entry], key: SortKey, descending: bool) {
     });
 }
 
+/// Checks a new file name (with its extension) before renaming, so the
+/// result works on Windows, macOS and Linux alike.
+pub fn check_file_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("Type a name".into());
+    }
+    if name == "." || name == ".." {
+        return Err("That name is not allowed".into());
+    }
+    if let Some(c) = name.chars().find(|c| {
+        matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+    }) {
+        let c = if c.is_control() {
+            "control".to_string()
+        } else {
+            format!("{c:?}")
+        };
+        return Err(format!("A name cannot contain the {c} character"));
+    }
+    if name.ends_with(' ') || name.ends_with('.') {
+        return Err("A name cannot end with a space or a dot".into());
+    }
+    if name.starts_with(' ') {
+        return Err("A name cannot start with a space".into());
+    }
+    if name.len() > 255 {
+        return Err("That name is too long".into());
+    }
+    // Names Windows keeps for devices, with or without an extension.
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && base.len() == 4
+            && base.as_bytes()[3].is_ascii_digit()
+            && base.as_bytes()[3] != b'0');
+    if reserved {
+        return Err(format!("{base} is a name Windows keeps for itself"));
+    }
+    Ok(())
+}
+
+/// The file name of `path` split into the part to edit and the extension
+/// to keep (with its dot, or empty).
+pub fn split_name(path: &Path) -> (String, String) {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match path.extension() {
+        Some(ext) if !ext.is_empty() => {
+            let ext = format!(".{}", ext.to_string_lossy());
+            match name.strip_suffix(&ext) {
+                Some(stem) => (stem.to_string(), ext),
+                None => (name, String::new()),
+            }
+        }
+        _ => (name, String::new()),
+    }
+}
+
+/// Renames `path` to `stem` plus its current extension, in the same folder.
+/// Never replaces another file. Returns the new path.
+pub fn rename_keeping_extension(path: &Path, stem: &str) -> Result<PathBuf, String> {
+    let (old_stem, ext) = split_name(path);
+    let name = format!("{stem}{ext}");
+    check_file_name(&name)?;
+    if stem == old_stem {
+        return Ok(path.to_path_buf());
+    }
+    let dir = path.parent().ok_or("The file has no folder")?;
+    let target = dir.join(&name);
+    if fs::symlink_metadata(&target).is_ok() {
+        // "photo.jpg" to "Photo.jpg": on Windows and macOS that finds the file
+        // itself, which is fine; another file with exactly that name is not.
+        let old_name = format!("{old_stem}{ext}");
+        let case_only = name.to_lowercase() == old_name.to_lowercase();
+        let exact = fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .any(|e| e.file_name() == std::ffi::OsStr::new(&name));
+        if !case_only || exact {
+            return Err(format!("{name} already exists in this folder"));
+        }
+    }
+    fs::rename(path, &target).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_names_are_checked() {
+        for ok in [
+            "holiday 2024",
+            "a.b",
+            "Ünïcødé ☀",
+            "con-cert",
+            "COM0",
+            "LPT10",
+        ] {
+            assert!(check_file_name(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "", "  ", ".", "..", "a/b", "a\\b", "a:b", "what?", "x\ty", "end.", "end ", " start",
+            "CON", "nul.jpg", "com1", "Lpt9.png",
+        ] {
+            assert!(check_file_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_file_name(&"x".repeat(256)).is_err());
+    }
+
+    #[test]
+    fn split_keeps_the_extension() {
+        assert_eq!(
+            split_name(Path::new("/a/IMG_1.JPG")),
+            ("IMG_1".into(), ".JPG".into())
+        );
+        assert_eq!(
+            split_name(Path::new("/a/archive.tar.gz")),
+            ("archive.tar".into(), ".gz".into())
+        );
+        assert_eq!(
+            split_name(Path::new("/a/noext")),
+            ("noext".into(), String::new())
+        );
+        assert_eq!(
+            split_name(Path::new("/a/.hidden")),
+            (".hidden".into(), String::new())
+        );
+    }
+
+    #[test]
+    fn rename_keeps_extension_and_never_replaces() {
+        let dir = std::env::temp_dir().join(format!("chitra-rename-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.jpg");
+        let b = dir.join("b.jpg");
+        fs::write(&a, b"A").unwrap();
+        fs::write(&b, b"B").unwrap();
+        // A clash is refused and both files stay as they were.
+        assert!(rename_keeping_extension(&a, "b").is_err());
+        assert_eq!(fs::read(&b).unwrap(), b"B");
+        assert!(rename_keeping_extension(&a, "bad/name").is_err());
+        let c = rename_keeping_extension(&a, "beach day").unwrap();
+        assert_eq!(c, dir.join("beach day.jpg"));
+        assert_eq!(fs::read(&c).unwrap(), b"A");
+        assert!(!a.exists());
+        // Changing only the case works on every system.
+        let d = rename_keeping_extension(&c, "Beach Day").unwrap();
+        assert_eq!(d.file_name().unwrap(), "Beach Day.jpg");
+        assert_eq!(fs::read(&d).unwrap(), b"A");
+        // The same name is a no-op.
+        assert_eq!(rename_keeping_extension(&d, "Beach Day").unwrap(), d);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn natural_order() {

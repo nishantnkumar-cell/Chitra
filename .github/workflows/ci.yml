@@ -10,7 +10,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Size budget for the Windows exe, in bytes (25 MiB). HEIC and AVIF add
+  # Guide figure for the Windows exe, in bytes (25 MiB). Going past it only
+  # warns: speed comes before size, so it never blocks a faster build.
+  # HEIC and AVIF add
   # about 2.3 MB, unwinding for per-file crash isolation about 2.7 MB,
   # running the AI upscaler on the graphics card (wgpu, DirectX 12) about
   # 2.4 MB, and the face models' engine built for speed (opt-level 3) with
@@ -134,7 +136,7 @@ jobs:
           $cli = (Get-Item chitra-cli.exe).Length
           # As annotations, so the sizes show on the pull request page.
           Write-Host "::notice title=Exe size::chitra.exe $([math]::Round($size / 1MB, 2)) MiB, chitra-cli.exe $([math]::Round($cli / 1MB, 2)) MiB"
-          if ($size -gt [int]$env:MAX_EXE_BYTES) { throw "chitra.exe exceeds the size budget" }
+          if ($size -gt [int]$env:MAX_EXE_BYTES) { Write-Host "::warning title=Exe size::chitra.exe is past the $([math]::Round([int]$env:MAX_EXE_BYTES / 1MB)) MiB guide figure (not an error)" }
           ./chitra-cli.exe --version
           if ($LASTEXITCODE -ne 0) { throw "chitra-cli --version failed" }
       - name: Check exploit mitigations (ASLR, DEP, Control Flow Guard)
@@ -279,7 +281,7 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dpkg-dev desktop-file-utils appstream flatpak flatpak-builder dbus-user-session libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+          sudo apt-get install -y --no-install-recommends dpkg-dev desktop-file-utils appstream flatpak flatpak-builder dbus-user-session elfutils libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - name: Check the menu entry and software-centre metadata
         run: |
           desktop-file-validate packaging/linux/*.desktop

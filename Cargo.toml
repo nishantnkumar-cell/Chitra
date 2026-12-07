@@ -1,6 +1,6 @@
 [package]
 name = "chitra"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.92"
 description = "Fast, small, memory-safe photo viewer and batch converter (JPEG, JPEG XL, PNG, GIF, BMP, WebP, AVIF, HEIC)"
@@ -38,7 +38,7 @@ arboard = "3.7.0"
 heifer = "0.5.0"
 oxideav-avif = "0.0.15"
 # The AI upscaler's engines, model readers and JSON parser, built for speed.
-chitra-nn = { path = "crates/chitra-nn", version = "0.7.1" }
+chitra-nn = { path = "crates/chitra-nn", version = "0.8.0" }
 pollster = { version = "1.0.3", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -196,6 +196,14 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.fast_image_resize]
+opt-level = 3
+
+# Chitra's own code (sharpen, reduce noise, brighten, resize glue, the
+# folder scanner) and egui's drawing: speed matters more than size.
+[profile.release.package.chitra]
+opt-level = 3
+
+[profile.release.package.epaint]
 opt-level = 3
 
 # The AI engines: opt-level 3 makes them 1.2 to 2.4 times faster than "z".

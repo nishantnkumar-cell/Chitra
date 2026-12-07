@@ -161,6 +161,8 @@ dimensions, format, file size and zoom.
 | `Ctrl+C` | Copy the image to the clipboard |
 | `Ctrl+Shift+C` | Copy the file's path |
 | `Delete`, `Cmd+Backspace` (Mac) or **Delete** | Move the photo to the Recycle Bin / Trash (asks first) |
+| `F2` or **Menu > Rename…** | Rename the photo; the extension stays, and a name already in the folder is refused |
+| Right-click a thumbnail | Open, Rename or Move to Recycle Bin |
 | `F5` | Re-read the folder |
 
 ## Printing
@@ -271,6 +273,9 @@ keeps up while you move the sliders.
   blotches of old JPEGs before enlarging, keeping edges sharp, so the
   enlargement and the sharpening don't make the noise worse. Too high looks
   waxy.
+- **Brighten**: 0 to 100 (off by default). Lifts the shadows and mid-tones
+  of dark photos; black and white stay as they are, so nothing burns out.
+  Classic method only.
 - **Sharpen**: 0 to 300%; 80% is a good start. The sharpening works on
   brightness only, so colours do not fringe.
 - **Radius**: the size of the detail to bring out. **Auto** picks one for the
@@ -412,6 +417,7 @@ Press `F1` or **Menu > Keyboard shortcuts** in the app for this list.
 | S | Slideshow |
 | [ and ] | Slideshow slower / faster |
 | Delete | Move to Recycle Bin / Trash |
+| F2 | Rename |
 | Ctrl+C / Ctrl+Shift+C | Copy image / copy path |
 | Ctrl+O / Ctrl+Shift+O | Open file / folder |
 | Ctrl+S | Convert |
