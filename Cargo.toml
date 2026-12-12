@@ -24,7 +24,7 @@ zenwebp = { version = "0.4.4", optional = true }
 jxl-encoder = { version = "0.3.1", default-features = false, features = ["std", "parallel"], optional = true }
 zune-jpegxl = "0.5.2"
 zune-core = "0.5"
-eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "default_fonts", "wayland", "x11"] }
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "glow", "default_fonts", "wayland", "x11"] }
 rfd = "0.18.0"
 kamadak-exif = "0.6.1"
 fast_image_resize = { version = "6.1.0", features = ["image", "rayon"] }
@@ -35,7 +35,7 @@ natord = "1.0.9"
 arboard = "3.7.0"
 # Stay on 0.5: 0.7.0 and 0.7.1 panic on damaged HEIC files (178 of 3000 mutated
 # ones in tests/robustness.rs; 0.5.1 none). Check that before upgrading.
-heifer = "0.5.0"
+heifer = "1.0.0"
 oxideav-avif = "0.0.15"
 # The AI upscaler's engines, model readers and JSON parser, built for speed.
 chitra-nn = { path = "crates/chitra-nn", version = "0.8.0" }
@@ -58,7 +58,7 @@ windows-sys = { version = "0.101", features = [
 # The main window's handle, so the Print dialog opens over it.
 raw-window-handle = "0.6"
 # Video playback through Media Foundation, part of Windows.
-windows = { version = "0.62", optional = true, features = [
+windows = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Imaging",
@@ -68,7 +68,7 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_System_Variant",
 ] }
 # Needed by the windows crate's #[implement] macro.
-windows-core = { version = "0.62", optional = true }
+windows-core = { version = "0.101", optional = true }
 
 # Video playback through AVFoundation, part of macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
