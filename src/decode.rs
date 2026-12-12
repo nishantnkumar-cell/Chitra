@@ -226,11 +226,10 @@ fn decode_with_image(
 /// rotation and mirror boxes are already applied, so the EXIF orientation tag
 /// is ignored, as Apple and libheif do.
 fn decode_heif(data: &[u8]) -> Result<Decoded, DecodeError> {
-    let options = heifer::Options {
-        max_threads: 0,
-        // Same ceiling as the other decoders: MAX_ALLOC bytes of 8-bit RGBA.
-        max_pixels: MAX_ALLOC / 4,
-    };
+    // Same ceiling as the other decoders: MAX_ALLOC bytes of 8-bit RGBA.
+    let options = heifer::Options::new()
+        .with_max_threads(0)
+        .with_max_pixels(MAX_ALLOC / 4);
     let heif = heifer::decode_with_options(data, &options)
         .map_err(|e| DecodeError::Invalid(e.to_string()))?;
     let (w, h) = (heif.width, heif.height);
