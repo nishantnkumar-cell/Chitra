@@ -150,7 +150,7 @@ pub fn play_test(path: &Path) -> Result<String, String> {
         }
         if let Some(frame) = player.take_frame() {
             pictures += 1;
-            size = frame.size;
+            size = frame.resolution();
         }
         if status.ended && pictures > 0 {
             let d = status.duration.unwrap_or_default().as_secs_f32();
@@ -297,9 +297,9 @@ mod tests {
             7, 8, 9, 255, 10, 11, 12, 255, 0, 0, 0, 0,
         ];
         let img = image_from_rows(2, 2, 12, &data, [2, 1, 0]).unwrap();
-        assert_eq!(img.size, [2, 2]);
-        assert_eq!(img.pixels[0], Color32::from_rgb(3, 2, 1));
-        assert_eq!(img.pixels[3], Color32::from_rgb(12, 11, 10));
+        assert_eq!(img.resolution(), [2, 2]);
+        assert_eq!(img.pixels()[0], Color32::from_rgb(3, 2, 1));
+        assert_eq!(img.pixels()[3], Color32::from_rgb(12, 11, 10));
         // Too short for the rows it claims, or narrower than a row.
         assert!(image_from_rows(2, 3, 12, &data, [2, 1, 0]).is_none());
         assert!(image_from_rows(4, 2, 12, &data, [2, 1, 0]).is_none());
@@ -323,7 +323,7 @@ mod tests {
             .unwrap()
             .unwrap();
         // Coded at 160x120; players may scale but keep the shape.
-        let [w, h] = frame.size;
+        let [w, h] = frame.resolution();
         assert!(w >= 80 && h >= 60, "{w}x{h}");
         assert_eq!(w * 3, h * 4, "{w}x{h}");
     }

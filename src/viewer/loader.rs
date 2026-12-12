@@ -341,12 +341,12 @@ fn video_thumb(
             Ok(f) => f,
             Err(e) => return Some(Err(e)),
         };
-    let [w, h] = frame.size;
-    let bytes: Vec<u8> = frame.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let [w, h] = frame.resolution();
+    let bytes: Vec<u8> = frame.pixels().iter().flat_map(|c| c.to_array()).collect();
     let mut img = DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w as u32, h as u32, bytes)?);
-    let turns = info
-        .as_ref()
-        .map_or(0, |i| super::video_view::upright_turns(i, frame.size));
+    let turns = info.as_ref().map_or(0, |i| {
+        super::video_view::upright_turns(i, frame.resolution())
+    });
     img = match turns {
         1 => img.rotate90(),
         2 => img.rotate180(),

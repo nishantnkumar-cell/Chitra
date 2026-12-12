@@ -85,7 +85,7 @@ impl VideoView {
             .or_else(|| {
                 self.texture
                     .as_ref()
-                    .map(|t| [t.size()[0] as u32, t.size()[1] as u32])
+                    .map(|t| [t.resolution()[0] as u32, t.resolution()[1] as u32])
             })
     }
 
@@ -195,7 +195,7 @@ impl VideoView {
 
         match &self.texture {
             Some(tex) => {
-                let size = tex.size();
+                let size = tex.resolution();
                 let phone = self.info.as_ref().map_or(0, |i| upright_turns(i, size));
                 let turns = (phone + rotation) % 4;
                 let (w, h) = if turns % 2 == 1 {
