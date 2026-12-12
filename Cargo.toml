@@ -68,7 +68,7 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_System_Variant",
 ] }
 # Needed by the windows crate's #[implement] macro.
-windows-core = { version = "0.62", optional = true }
+windows-core = { version = "0.101", optional = true }
 
 # Video playback through AVFoundation, part of macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
