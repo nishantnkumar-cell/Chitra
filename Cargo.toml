@@ -47,7 +47,7 @@ pollster = { version = "1.0.3", optional = true }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "process", "thread"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_System_Console",
     # Printing: the Print dialog and GDI.
     "Win32_Foundation",
