@@ -46,7 +46,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           toolchain: nightly
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
         with:
           tool: cargo-fuzz
       - name: Fuzz ${{ matrix.target }}
